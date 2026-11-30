@@ -650,7 +650,7 @@ proc rawExecute(c: PCtx, start: int, tos: PStackFrame): TFullReg =
       # statement, when the dispatch loop falls through past the
       # last `opcRet` of the top-level frame onto the skip-jumps
       # one by one before finally hitting `opcEof`.
-      traceStep(cast[ptr VmTracer](c.vmTracer)[], c.debug[pc])
+      traceStep(cast[ptr VmTracer](c.vmTracer)[], c.debug[pc], c, tos, pc)
     c.profiler.enter(c, tos)
     case instr.opcode
     of opcEof: return regs[ra]
@@ -659,7 +659,9 @@ proc rawExecute(c: PCtx, start: int, tos: PStackFrame): TFullReg =
         # TF-M4b: pass the returning function's symbol so the tracer
         # can re-consult the function-side filter cache and suppress
         # the Return event symmetrically with a suppressed Call entry.
-        traceReturn(cast[ptr VmTracer](c.vmTracer)[], tos.prc)
+        # `regs[0]` is the returning frame's `result`.
+        traceReturn(cast[ptr VmTracer](c.vmTracer)[], tos.prc,
+                    if regs.len > 0: regs[0] else: TFullReg(kind: rkNone))
       let newPc = c.cleanUpOnReturn(tos)
       # Perform any cleanup action before returning
       if newPc < 0:
@@ -1106,7 +1108,8 @@ proc rawExecute(c: PCtx, start: int, tos: PStackFrame): TFullReg =
           # incoming register itself lacks a `node.typ` annotation
           # (CTFS-M-ComplexTypes).
           traceAssignment(cast[ptr VmTracer](c.vmTracer)[],
-                          globalSym, regs[rc], c.debug[pc], globalSym.typ)
+                          globalSym, regs[rc], c.debug[pc], globalSym.typ,
+                          isGlobal = true)
     of opcAddInt:
       decodeBC(rkInt)
       let
@@ -1727,9 +1730,11 @@ proc rawExecute(c: PCtx, start: int, tos: PStackFrame): TFullReg =
           # this hook the closure body appears to execute from thin air —
           # the env is reachable only as the synthetic last-slot
           # parameter, but it carries no surface-visible binding.
+          #
+          # `regs[rb+1 ..< rb+rc]` are the arguments, in parameter order.
           let envNode = if isClosure: bb[1] else: nil
           traceCall(cast[ptr VmTracer](c.vmTracer)[], prc, c.debug[pc],
-                    envNode)
+                    envNode, regs.toOpenArray(rb+1, rb+rc-1))
         var newFrame = PStackFrame(prc: prc, comesFrom: pc, next: tos)
         newSeq(newFrame.slots, procInfo.usedRegisters+ord(isClosure))
         # setup slot for proc result:
@@ -1911,7 +1916,7 @@ proc rawExecute(c: PCtx, start: int, tos: PStackFrame): TFullReg =
             else:
               ""
           traceCatch(cast[ptr VmTracer](c.vmTracer)[], jumpTo.handlerInfo,
-                     excTypeName)
+                     excTypeName, c, tos, pc)
       of ExceptionGotoFinally:
         # Jump to the `finally` block first then re-jump here to continue the
         # traversal of the exception chain
@@ -2867,6 +2872,8 @@ proc evalConstExprAux(module: PSym; idgen: IdGenerator;
         c.vmTracer = tracerRes.get()
         traceStaticActive = true
         g.config.traceExpandResult = tracePath
+        # The block's evaluation is the trace's root call.
+        traceEvalRoot(cast[ptr VmTracer](c.vmTracer)[], c, tos, nil, n.info)
 
   result = rawExecute(c, start, tos).regToNode
 
@@ -3028,6 +3035,10 @@ proc evalMacroCall*(module: PSym; idgen: IdGenerator; g: ModuleGraph; templInstC
         c.vmTracer = tracerRes.get()
         traceExpandActive = true
         g.config.traceExpandResult = tracePath
+        # The macro is the trace's root call, with its arguments; the
+        # calls it makes are its children.
+        traceEvalRoot(cast[ptr VmTracer](c.vmTracer)[], c, tos, sym,
+                      nOrig.info)
 
   result = rawExecute(c, start.pc, tos).regToNode
 

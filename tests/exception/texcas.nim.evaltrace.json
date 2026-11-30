@@ -46,7 +46,9 @@
   ],
   "varnames": [
     "foobar",
-    "x"
+    "i",
+    "x",
+    "ex"
   ],
   "types": [
     "Exception",
@@ -57,7 +59,7 @@
   "counts": {
     "paths": 1,
     "functions": 3,
-    "varnames": 2,
+    "varnames": 4,
     "types": 3,
     "source_views": 0,
     "steps": 32,
@@ -201,7 +203,80 @@
           "type_id": 1,
           "type_name": "ref Exception",
           "value": {
-            "kind": "None",
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
             "type_id": 1
           }
         }
@@ -228,7 +303,91 @@
       "function_id": 0,
       "function": "test()",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "foobar",
+          "type_id": 1,
+          "type_name": "ref Exception",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
+            "type_id": 1
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -242,7 +401,91 @@
       "function_id": 0,
       "function": "test()",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "foobar",
+          "type_id": 1,
+          "type_name": "ref Exception",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
+            "type_id": 1
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -256,7 +499,91 @@
       "function_id": 0,
       "function": "test()",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "foobar",
+          "type_id": 1,
+          "type_name": "ref Exception",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
+            "type_id": 1
+          }
+        }
+      ]
     },
     {
       "kind": "call_exit",
@@ -403,7 +730,80 @@
           "type_id": 1,
           "type_name": "ref Exception",
           "value": {
-            "kind": "None",
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 2,
+            "mutable": true,
             "type_id": 1
           }
         }
@@ -430,7 +830,91 @@
       "function_id": 1,
       "function": "test2",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "foobar",
+          "type_id": 1,
+          "type_name": "ref Exception",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 2,
+            "mutable": true,
+            "type_id": 1
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -444,7 +928,91 @@
       "function_id": 1,
       "function": "test2",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "foobar",
+          "type_id": 1,
+          "type_name": "ref Exception",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 2,
+            "mutable": true,
+            "type_id": 1
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -458,7 +1026,91 @@
       "function_id": 1,
       "function": "test2",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "foobar",
+          "type_id": 1,
+          "type_name": "ref Exception",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 2,
+            "mutable": true,
+            "type_id": 1
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -472,7 +1124,91 @@
       "function_id": 1,
       "function": "test2",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "foobar",
+          "type_id": 1,
+          "type_name": "ref Exception",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Exception",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "Hello",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "String",
+                    "text": "Exception",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "Hello",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 2,
+            "mutable": true,
+            "type_id": 1
+          }
+        }
+      ]
     },
     {
       "kind": "call_exit",
@@ -527,7 +1263,17 @@
       "exit_step": 34,
       "depth": 0,
       "parent_call_key": -1,
-      "args": [],
+      "args": [
+        {
+          "varname_id": 1,
+          "varname": "i",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        }
+      ],
       "children": []
     },
     {
@@ -542,7 +1288,19 @@
       "function_id": 2,
       "function": "testTryAsExpr",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 1,
+          "varname": "i",
+          "type_id": 2,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -559,6 +1317,17 @@
       "vars": [
         {
           "varname_id": 1,
+          "varname": "i",
+          "type_id": 2,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        },
+        {
+          "varname_id": 2,
           "varname": "x",
           "type_id": 2,
           "type_name": "int",
@@ -582,7 +1351,30 @@
       "function_id": 2,
       "function": "testTryAsExpr",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 1,
+          "varname": "i",
+          "type_id": 2,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        },
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 2,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -596,7 +1388,30 @@
       "function_id": 2,
       "function": "testTryAsExpr",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 1,
+          "varname": "i",
+          "type_id": 2,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        },
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 2,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -610,7 +1425,30 @@
       "function_id": 2,
       "function": "testTryAsExpr",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 1,
+          "varname": "i",
+          "type_id": 2,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        },
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 2,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 5,
+            "type_id": 2
+          }
+        }
+      ]
     },
     {
       "kind": "call_exit",

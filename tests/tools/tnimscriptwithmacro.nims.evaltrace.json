@@ -123,7 +123,19 @@
       "path": "<workdir>/tests/tools/tnimscriptwithmacro.nims",
       "column": 7,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 123,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "io",
@@ -143,7 +155,19 @@
       "path": "<workdir>/tests/tools/tnimscriptwithmacro.nims",
       "column": 1,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 123,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -154,7 +178,19 @@
       "path": "<workdir>/tests/tools/tnimscriptwithmacro.nims",
       "column": 6,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 123,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -165,7 +201,19 @@
       "path": "<workdir>/tests/tools/tnimscriptwithmacro.nims",
       "column": 1,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 123,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "io",

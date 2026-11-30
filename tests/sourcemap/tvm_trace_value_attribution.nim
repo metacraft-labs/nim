@@ -29,7 +29,10 @@ discard """
 ##         line of `let b = 2`,
 ##       - the value record for `c = 3` (`a + b`) is attached to a
 ##         step at the line of `let c = a + b`,
-##       - the step at the `echo` line carries no value records.
+##       - every step at the `echo` line, which writes no binding, shows
+##         exactly `a`, `b` and `c`, each once: a step carries every
+##         variable visible at it (`StepValues`), not only those
+##         written there.
 ##
 ## Note on flexibility: vmgen may emit multiple register writes per
 ## binding (literal load + assignment + arithmetic temp). We don't
@@ -137,6 +140,13 @@ proc main() =
     if line == int(lineEcho):
       echoStepFound = true
       echoStepValueCount += vals.len
+      var names: seq[string]
+      for vv in vals:
+        names.add rdr.varname(vv.varnameId).get()
+      doAssert names.len == 3 and "a" in names and "b" in names and
+               "c" in names,
+        "a step at the echo line should show a, b and c once each, got " &
+        $names
 
     for vv in vals:
       let vnRes = rdr.varname(vv.varnameId)
@@ -161,15 +171,10 @@ proc main() =
   doAssert cFoundAtLine == int(lineC),
     "expected `c = a + b` at line " & $lineC & ", got line " & $cFoundAtLine
 
-  # The trailing echo statement performs no user-binding writes — so
-  # no value record may surface at its line. (If a future change
-  # widens trace sites to include the `echo` argument evaluation, this
-  # assertion will fire; revisit then.)
+  # The trailing echo statement writes no binding, yet a, b and c are
+  # visible at it (checked per step above).
   doAssert echoStepFound,
     "expected a step at the echo line (" & $lineEcho & ")"
-  doAssert echoStepValueCount == 0,
-    "expected zero value records at the echo line (" & $lineEcho &
-    "), got " & $echoStepValueCount
 
   # CTFS-M-TrailingStep: the final step must be a real user line. For
   # this script (4 lines), it should be the echo line (4). Pre-fix

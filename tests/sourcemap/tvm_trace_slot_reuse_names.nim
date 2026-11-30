@@ -15,8 +15,12 @@ discard """
 ## recorded as `tmpTuple`, the hidden binding of `let (x,y) = q[0]`, at
 ## the loop's line, before that binding exists.
 ##
-## Asserted: every value of `tmpTuple` is on a step of the line that
-## declares it, and so is every value of `key` on its loops' lines.
+## A step shows every binding visible at it, so a binding's name appears on
+## the steps of its scope from its declaration on, and nowhere else.
+##
+## Asserted: `tmpTuple` first appears on the line that declares it, and only
+## on that line and the block's last line after it; `key` appears only on
+## its loops' lines.
 
 import std/[os, osproc, assertions, strutils]
 import results
@@ -105,6 +109,9 @@ proc main() =
   let tupleLines = linesOf("let (x,y) = q[0]")
   let keyLines = linesOf("for key in")
   doAssert tupleLines.len == 1 and keyLines.len == 2
+  # The rest of `tmpTuple`'s block, and the body lines of the `key` loops.
+  let tupleScope = @[tupleLines[0], tupleLines[0] + 1]
+  let keyScope = @[keyLines[0], keyLines[0] + 1, keyLines[1], keyLines[1] + 1]
 
   let (output, exitCode) = execCmdEx(nim & " e --trace:" & traceFile &
                                      " " & scriptFile)
@@ -112,6 +119,7 @@ proc main() =
 
   var r = openNewTrace(traceFile).get()
   var tupleValues = 0
+  var tupleFirstLine = 0
   for i in 0'u64 ..< r.stepCount().get():
     for v in r.values(i).get():
       let name = r.varname(v.varnameId).get()
@@ -119,14 +127,17 @@ proc main() =
         continue
       let pos = r.decodeGlobalPositionIndex(
         r.stepAbsoluteGlobalLineIndex(i).get()).get()
-      let allowed = if name == "tmpTuple": tupleLines else: keyLines
+      let allowed = if name == "tmpTuple": tupleScope else: keyScope
       doAssert pos.line.int in allowed,
         "'" & name & "' recorded at line " & $pos.line & " with value " &
-        $decodeValueBytesToJson(v.data) & "; it is bound only on line(s) " &
+        $decodeValueBytesToJson(v.data) & "; it is in scope only on line(s) " &
         $allowed
-      if name == "tmpTuple": inc tupleValues
-  doAssert tupleValues == 1,
-    "'tmpTuple' should be recorded once, got " & $tupleValues
+      if name == "tmpTuple":
+        if tupleValues == 0: tupleFirstLine = pos.line.int
+        inc tupleValues
+  doAssert tupleValues >= 1 and tupleFirstLine == tupleLines[0],
+    "'tmpTuple' should first appear on line " & $tupleLines[0] &
+    ", got line " & $tupleFirstLine & " (" & $tupleValues & " values)"
 
   echo "PASS: tvm_trace_slot_reuse_names"
   removeDir(buildDir)

@@ -23,14 +23,31 @@
 ##   * `traceStep` opens a step at the new (path, line, column) and keeps
 ##     it open; the step is written, as one record carrying its values,
 ##     when it closes.
-##   * `traceAssignment` stages a value. A value staged while a step is
-##     open belongs to that step; one staged while no step is open belongs
-##     to the next step. No step is ever synthesised to carry a value.
+##   * A step's values are every variable visible in its frame when it
+##     closes (`StepValues` is "all variable values visible at this
+##     step"): the frame's parameters, `result` and the locals whose
+##     register tenure covers the step (`TCtx.procBindingSlots` /
+##     `regSymTable`), read live from the frame's registers, plus the
+##     globals the program has written so far, read live from
+##     `TCtx.globals`. Reading the registers rather than collecting the
+##     writes is what makes a value visible at every later step, shows a
+##     value bound from a call's result (`let x = f()` writes the register
+##     from the returning frame, where no trace site runs) and shows a
+##     variable mutated in place (`s.add x`). Each variable appears once
+##     per step.
+##   * `traceAssignment` only notes writes: which globals have been
+##     written (a local needs no note, its register is read at the step),
+##     and which binding a step wrote where several visible ones share a
+##     name.
 ##   * The next step, a recorded call or return, a raise and a catch close
 ##     the open step. An I/O event writes it (the event is recorded
-##     against its exec index) and leaves it open.
-##   * `closeVmTracer` closes the open step and gives any value still
-##     staged to the last step written, then finalises the container.
+##     against its exec index) and leaves it open; when it closes, only
+##     variables that were not visible when it was written are added.
+##   * A recorded call carries the callee's arguments, a recorded return
+##     the callee's result. `traceEvalRoot` records the evaluation a
+##     per-evaluation trace was made for (the macro, or the `static:`
+##     block) as the root call; `closeVmTracer` returns every call still
+##     open, then finalises the container.
 ##
 ## Variable identification (CTFS-M-Varnames update): the VM trace site
 ## supplies the owning proc and the target register slot. vmgen.nim
@@ -54,7 +71,7 @@
 ## return on miss), in the same complexity class as TF-M4b's function-side
 ## filter.
 
-import std/[tables, syncio, os, strutils, sets]
+import std/[tables, syncio, os, strutils, sets, hashes]
 import msgs, options, lineinfos
 import ast, renderer
 import results
@@ -194,20 +211,31 @@ type
     kind*: FuncCacheKind
     functionId*: uint64
 
-  PendingValue* = object
-    ## A value staged by `traceAssignment`: the wire payload, and the
-    ## source position of the opcode that wrote it.
-    value*: VariableValue
-    info*: TLineInfo
-
   OpenStepState* = enum
-    ## Where values staged now belong (trace-events.md §"Recorder
-    ## Integration — Staging Values"): to the open step, or, while no
-    ## step is open, to the next step the tracer emits.
-    ossNone        ## no step open: staged values wait for the next step
+    ## Whether a step is open, and whether it has been handed to the
+    ## writer yet (trace-events.md §"Recorder Integration — Staging
+    ## Values").
+    ossNone        ## no step open
     ossBuffered    ## a step is open and not yet handed to the writer
     ossWritten     ## a step is open and already written (an I/O event
-                   ## needed its exec index); staged values amend it
+                   ## needed its exec index); closing it amends it
+
+  VisibleBinding* = object
+    slot*: int
+    sym*: PSym
+    varnameId*: uint64
+    typ*: PType      ## `valueType(sym)`
+    startPc*: int    ## where the binding's tenure of `slot` began
+    shadowed*: bool  ## a binding of the same name bound later is visible too
+
+  VisibleSet* = object
+    version*: int
+    bindings*: seq[VisibleBinding]
+    hasShadowed*: bool
+
+  EncodedValue* = object
+    fingerprint*: Hash
+    data*: seq[byte]
 
   VmTracer* = object
     writer*: MultiStreamTraceWriter
@@ -257,9 +285,34 @@ type
       ## (`varnameIds`) for repeat assignments to the same variable; only
       ## the first assignment to each binding pays for the writer-side
       ## interning-table registration.
-    pendingValues*: seq[PendingValue]
-      ## Values staged since the open step was opened, or, while no step
-      ## is open, since the last step closed.
+    ctx*: PCtx
+      ## The VM whose frames the steps are in: its binding tables name the
+      ## registers a step's values are read from, and its globals hold
+      ## the globals' values. Set by `traceStep`; cleared on close.
+    stepFrame*: PStackFrame
+      ## The frame the open step executes in, and `stepPc` the last
+      ## instruction it executed there: the step's values are read from
+      ## this frame's registers when it closes.
+    stepPc*: int
+    writtenVarnames*: seq[uint64]
+      ## The variables an `ossWritten` step was written with; closing it
+      ## adds only the others, so a variable appears once per step.
+    globalsSeen*: seq[PSym]
+      ## Globals the program has written, in first-write order. They are
+      ## visible at every later step.
+    globalsSeenIds*: HashSet[ItemId]
+    stepWrites*: seq[ItemId]
+      ## Bindings written since the open step opened (or, with no step
+      ## open, since the last one closed), in write order. Where several
+      ## visible bindings share a name, the step shows the one it wrote.
+    visibleAt*: Table[(ItemId, int), VisibleSet]
+      ## The bindings visible at an instruction of a proc, resolved once
+      ## per (proc, pc) while the VM's binding tables stay unchanged
+      ## (`TCtx.regSymVersion`): a loop's steps reuse the resolution.
+    encodedBySym*: Table[ItemId, EncodedValue]
+      ## The last value each binding was recorded with, by a fingerprint
+      ## of its contents: a value unchanged since the last step is not
+      ## serialized again.
     depth*: int
     config*: ConfigRef
     filter*: Classifier                 ## TF-M4: cross-language trace filter
@@ -939,18 +992,298 @@ proc typeNameForReg(reg: TFullReg, typ: PType): string =
   of rkNone: return "none"
   of rkRegisterAddr, rkNodeAddr: return "address"
 
-proc stagedValues(tracer: VmTracer): seq[VariableValue] =
-  result = newSeq[VariableValue](tracer.pendingValues.len)
-  for i, pv in tracer.pendingValues:
-    result[i] = pv.value
+proc varnameIdFor(tracer: var VmTracer, sym: PSym): uint64 =
+  ## The interned varname of `sym`, registered on first use.
+  ##
+  ## CTFS-M-GensymDisplay: the displayed varname drops Nim's
+  ## ``\`gensymNN`` hygiene suffix. The cache is keyed by `sym.itemId`, so
+  ## distinct gensym'd symbols stay distinct here even when their display
+  ## strings collide in the writer's interning pool.
+  let key = sym.itemId
+  tracer.varnameIds.withValue(key, idPtr):
+    return idPtr[]
+  let varRes = tracer.writer.registerVarname(displayNameForVarname(sym.name.s))
+  result =
+    if varRes.isErr: 0'u64
+    else: varRes.get()
+  tracer.varnameIds[key] = result
+
+proc stampTypeId(value: var ValueRecord, typeId: uint64) =
+  ## StepValues stores (varname, CBOR value), not VariableValue.typeId.
+  ## The reader reconstructs the type ID from this top-level CBOR field.
+  let encodedTypeId = TypeId(typeId)
+  case value.kind
+  of vrkInt: value.intTypeId = encodedTypeId
+  of vrkFloat: value.floatTypeId = encodedTypeId
+  of vrkBool: value.boolTypeId = encodedTypeId
+  of vrkString: value.strTypeId = encodedTypeId
+  of vrkSequence: value.seqTypeId = encodedTypeId
+  of vrkTuple: value.tupleTypeId = encodedTypeId
+  of vrkStruct: value.structTypeId = encodedTypeId
+  of vrkVariant: value.variantTypeId = encodedTypeId
+  of vrkReference: value.refTypeId = encodedTypeId
+  of vrkRaw: value.rawTypeId = encodedTypeId
+  of vrkError: value.errorTypeId = encodedTypeId
+  of vrkNone: value.noneTypeId = encodedTypeId
+  of vrkBigInt: value.bigIntTypeId = encodedTypeId
+  of vrkChar: value.charTypeId = encodedTypeId
+  of vrkSet: value.setTypeId = encodedTypeId
+  of vrkEnum: value.enumTypeId = encodedTypeId
+  of vrkCell, vrkValueRef: discard # These wire variants carry no type ID.
+
+proc valueType(sym: PSym): PType =
+  ## The type a binding's value is rendered with: its declared type,
+  ## without the `var` / `lent` / `sink` / `static` wrapper the value
+  ## itself does not carry.
+  if sym == nil or sym.typ == nil:
+    return nil
+  result = sym.typ
+  while result != nil:
+    if result.kind in {tyVar, tyLent, tySink, tyAlias} or
+        (result.kind == tyStatic and result.hasElementType):
+      result = result.elementType
+    else:
+      break
+
+proc shownReg(reg: TFullReg): TFullReg =
+  ## What a register holding an address is recorded as: the value it
+  ## points to when that value is a scalar (a `var int` parameter, say).
+  ## An aggregate behind an address (a `var seq` parameter) stays an
+  ## address, as before: it is recorded under its own name in the frame
+  ## that owns it, and copying it into every step of every callee would
+  ## multiply the trace by the aggregate's size.
+  result = reg
+  case reg.kind
+  of rkRegisterAddr:
+    if reg.regAddr != nil:
+      let target = reg.regAddr[]
+      if target.kind in {rkInt, rkFloat} or
+          (target.kind == rkNode and target.node != nil and
+           target.node.kind in {nkCharLit..nkNilLit}):
+        result = target
+  of rkNodeAddr:
+    if reg.nodeAddr != nil and reg.nodeAddr[] != nil and
+        reg.nodeAddr[].kind in {nkCharLit..nkNilLit}:
+      result = TFullReg(kind: rkNode, node: reg.nodeAddr[])
+  else: discard
+
+proc encodeRegValue(tracer: var VmTracer, reg: TFullReg,
+                    typ: PType): seq[byte] =
+  ## The CBOR value of a register as the trace records it. A register
+  ## holding an address (a `var` parameter, a view) is recorded as the
+  ## value it points to.
+  var value: ValueRecord
+  let shown = shownReg(reg)
+  value = serializeVmValue(shown, typ)
+  stampTypeId(value, tracer.ensureTypeName(typeNameForReg(shown, typ)))
+  encodeValue(value)
+
+proc encodeNodeValue(tracer: var VmTracer, node: PNode,
+                     typ: PType): seq[byte] =
+  encodeRegValue(tracer, TFullReg(kind: rkNode, node: node), typ)
+
+proc frameProcId(frame: PStackFrame): ItemId {.inline.} =
+  ## Key of the frame's proc in the VM's binding tables (vmgen's
+  ## `procIdForRegSymTable`): top-level code has no proc.
+  if frame != nil and frame.prc != nil: frame.prc.itemId
+  else: ItemId(module: 0, item: 0)
+
+proc fingerprintNode(h: var Hash, n: PNode, budget: var int) =
+  ## Mix everything the serializer reads from `n` into `h`. `budget` caps
+  ## the walk (cyclic or very large graphs); at zero the fingerprint is
+  ## not trusted (see `fingerprintReg`).
+  if budget <= 0:
+    return
+  dec budget
+  if n == nil:
+    h = h !& 0
+    return
+  h = h !& ord(n.kind) !& cast[int](n.typ) !& cast[int](n.flags)
+  case n.kind
+  of nkCharLit..nkUInt64Lit: h = h !& int(n.intVal)
+  of nkFloatLit..nkFloat128Lit: h = h !& hash(n.floatVal)
+  of nkStrLit..nkTripleStrLit: h = h !& hash(n.strVal)
+  of nkSym: h = h !& cast[int](n.sym)
+  of nkIdent: h = h !& cast[int](n.ident)
+  of nkEmpty, nkNilLit, nkType, nkCommentStmt: discard
+  else:
+    h = h !& n.len
+    for i in 0 ..< n.len:
+      fingerprintNode(h, n[i], budget)
+
+proc fingerprintReg(reg: TFullReg, typ: PType, ok: var bool): Hash =
+  ## A hash of what `encodeRegValue` reads from `reg`. `ok` is false when
+  ## the value is too large to fingerprint cheaply; it is then encoded
+  ## every time.
+  var h: Hash = cast[int](typ)
+  let shown = shownReg(reg)
+  h = h !& ord(shown.kind)
+  ok = true
+  case shown.kind
+  of rkInt: h = h !& int(shown.intVal)
+  of rkFloat: h = h !& hash(shown.floatVal)
+  of rkNode:
+    var budget = 4096
+    fingerprintNode(h, shown.node, budget)
+    ok = budget > 0
+  of rkNone, rkRegisterAddr, rkNodeAddr:
+    discard  # recorded as a constant: none, or `<address>`
+  !$h
+
+proc encodeBinding(tracer: var VmTracer, sym: PSym, typ: PType,
+                   reg: TFullReg): seq[byte] =
+  ## `encodeRegValue` for binding `sym` of value type `typ`, reusing the
+  ## bytes it was last recorded with when its contents are unchanged.
+  var ok = false
+  let fp = fingerprintReg(reg, typ, ok)
+  if ok:
+    tracer.encodedBySym.withValue(sym.itemId, cached):
+      if cached.fingerprint == fp:
+        return cached.data
+  result = tracer.encodeRegValue(reg, typ)
+  if ok:
+    tracer.encodedBySym[sym.itemId] = EncodedValue(fingerprint: fp, data: result)
+
+proc visibleBindings(tracer: var VmTracer, c: PCtx, pid: ItemId,
+                     pc: int): ptr VisibleSet =
+  ## The bindings of proc `pid` visible at instruction `pc`, excluding the
+  ## compiler's own bindings and filtered code's. Where several share a
+  ## name, all are listed and each but the one bound last is `shadowed`.
+  let key = (pid, pc)
+  tracer.visibleAt.withValue(key, vs):
+    if vs.version == c.regSymVersion:
+      return vs
+  var set = VisibleSet(version: c.regSymVersion)
+  c.procBindingSlots.withValue(pid, slots):
+    for slot in slots[]:
+      var owner: PSym = nil
+      var ownerStart = 0
+      c.regSymTable.withValue((pid, slot), owners):
+        for i in countdown(owners[].high, 0):
+          let o = owners[][i]
+          if o.startPc <= pc and pc < o.endPc:
+            owner = o.sym
+            ownerStart = o.startPc
+            break
+      if owner == nil or owner.name.s.endsWith(":type"):
+        # `prefix:type` and the like are the compiler's own bindings (the
+        # hidden generic parameter of a `static[T]` parameter): not
+        # variables of the program.
+        continue
+      if shouldSkipPath(tracer, int32(owner.info.fileIndex)):
+        continue
+      let vid = tracer.varnameIdFor(owner)
+      var shadowed = false
+      for b in set.bindings.mitems:
+        if b.varnameId == vid:
+          set.hasShadowed = true
+          if b.startPc > ownerStart: shadowed = true
+          else: b.shadowed = true
+      set.bindings.add VisibleBinding(slot: slot, sym: owner, varnameId: vid,
+        typ: valueType(owner), startPc: ownerStart, shadowed: shadowed)
+  tracer.visibleAt[key] = set
+  result = addr tracer.visibleAt[key]
+
+proc lastWrite(tracer: VmTracer, sym: PSym): int =
+  ## Position of `sym`'s last write in `stepWrites`, -1 when not written.
+  for i in countdown(tracer.stepWrites.high, 0):
+    if tracer.stepWrites[i] == sym.itemId:
+      return i
+  -1
+
+proc snapshotValues(tracer: var VmTracer): seq[VariableValue] =
+  ## Every variable visible at the open step, with its current value: the
+  ## globals written so far, then the bindings of the step's frame whose
+  ## register tenure covers the last instruction the step executed.
+  ##
+  ## A variable appears once. Where several visible bindings share a name
+  ## (a shadowing `let`, the compiler's `:tmp`s, a template's hidden
+  ## globals), the step shows the one it wrote, else the one bound last; a
+  ## local hides a global of the same name. A register holding an
+  ## aggregate's address, which is recorded as `<address>`, is shown only
+  ## on a step that wrote it: as a value it says nothing, and the
+  ## aggregate shows under its own name in the frame that owns it.
+  result = @[]
+  let c = tracer.ctx
+  if c == nil:
+    return
+  var globalWrite: seq[int] = @[]
+  for g in tracer.globalsSeen:
+    let idx = g.position - 1
+    if idx >= 0 and c.globals != nil and idx < c.globals.len:
+      let vid = tracer.varnameIdFor(g)
+      let written = tracer.lastWrite(g)
+      var at = -1
+      for i in 0 ..< result.len:
+        if result[i].varnameId == vid:
+          at = i
+          break
+      if at >= 0 and globalWrite[at] > written:
+        continue  # the step wrote the other global of this name
+      let data = tracer.encodeBinding(g, valueType(g),
+        TFullReg(kind: rkNode, node: c.globals[idx]))
+      if at >= 0:
+        result[at].data = data
+        globalWrite[at] = written
+      else:
+        result.add(VariableValue(varnameId: vid, data: data))
+        globalWrite.add written
+  let nGlobals = result.len
+  let frame = tracer.stepFrame
+  if frame == nil:
+    return
+  let visible = tracer.visibleBindings(c, frameProcId(frame), tracer.stepPc)
+  for b in visible.bindings:
+    if b.slot >= frame.slots.len:
+      continue
+    if b.shadowed:
+      # Shown only when the step wrote it and wrote no binding of the
+      # same name after it.
+      let w = tracer.lastWrite(b.sym)
+      if w < 0:
+        continue
+      var later = false
+      for o in visible.bindings:
+        if o.varnameId == b.varnameId and o.sym != b.sym and
+            tracer.lastWrite(o.sym) > w:
+          later = true
+          break
+      if later:
+        continue
+    elif visible.hasShadowed:
+      # The binding bound last yields to a same-name one the step wrote.
+      var yields = false
+      let w = tracer.lastWrite(b.sym)
+      for o in visible.bindings:
+        if o.varnameId == b.varnameId and o.sym != b.sym and
+            tracer.lastWrite(o.sym) > w:
+          yields = true
+          break
+      if yields:
+        continue
+    let reg = frame.slots[b.slot]
+    if reg.kind == rkNone:
+      continue  # not given a value yet
+    if reg.kind in {rkRegisterAddr, rkNodeAddr} and
+        shownReg(reg).kind in {rkRegisterAddr, rkNodeAddr} and
+        tracer.lastWrite(b.sym) < 0:
+      continue
+    let data = tracer.encodeBinding(b.sym, b.typ, reg)
+    var replaced = false
+    for i in 0 ..< nGlobals:
+      if result[i].varnameId == b.varnameId:
+        result[i].data = data
+        replaced = true
+        break
+    if not replaced:
+      result.add(VariableValue(varnameId: b.varnameId, data: data))
 
 proc closeOpenStep(tracer: var VmTracer) =
-  ## Close the open step, giving it every value staged while it was open.
+  ## Close the open step, giving it every variable visible in its frame.
   ## A step closes at the next step, call, return, raise or catch, and at
   ## the end of the recording (trace-events.md §"Recorder Integration —
-  ## Staging Values"). With no step open, staged values stay staged: they
-  ## belong to the next step the tracer emits, and no step is synthesised
-  ## to carry them.
+  ## Staging Values"). With no step open there is nothing to do: the
+  ## values are read from the frame, so the next step shows them.
   ##
   ## Writer errors are swallowed in the same shape as the rest of the
   ## tracer: they cannot be surfaced to the executing VM.
@@ -960,35 +1293,56 @@ proc closeOpenStep(tracer: var VmTracer) =
   of ossBuffered:
     let res = tracer.writer.registerStepWithColumn(tracer.lastPathId,
       tracer.lastEmittedLine, int64(tracer.lastEmittedColumn) - 1'i64,
-      stagedValues(tracer))
+      snapshotValues(tracer))
     if res.isErr:
       discard
-    tracer.pendingValues.setLen(0)
+    tracer.stepWrites.setLen(0)
     tracer.openStep = ossNone
   of ossWritten:
-    if tracer.pendingValues.len > 0:
-      if tracer.writer.amendLastStepValues(stagedValues(tracer)).isOk:
-        tracer.pendingValues.setLen(0)
-      # Otherwise the record is no longer amendable; the values stay
-      # staged and go to the next step.
+    # The record holds the values the step had when it was written; add
+    # the variables that became visible since. A variable already written
+    # keeps its earlier value here (one value per variable per step); the
+    # next step shows its new one.
+    var added: seq[VariableValue] = @[]
+    for v in snapshotValues(tracer):
+      if v.varnameId notin tracer.writtenVarnames:
+        added.add(v)
+    if added.len > 0:
+      discard tracer.writer.amendLastStepValues(added)
+    tracer.writtenVarnames.setLen(0)
+    tracer.stepWrites.setLen(0)
     tracer.openStep = ossNone
 
 proc writeOpenStep(tracer: var VmTracer) =
   ## Hand the open step to the writer now, keeping it open: an I/O event
   ## is recorded against the current exec index, so the step must exist
-  ## before it. Values staged later amend the step when it closes.
+  ## before it.
   if tracer.openStep == ossBuffered:
-    closeOpenStep(tracer)
+    let values = snapshotValues(tracer)
+    tracer.writtenVarnames.setLen(0)
+    for v in values:
+      tracer.writtenVarnames.add(v.varnameId)
+    let res = tracer.writer.registerStepWithColumn(tracer.lastPathId,
+      tracer.lastEmittedLine, int64(tracer.lastEmittedColumn) - 1'i64,
+      values)
+    if res.isErr:
+      discard
     tracer.openStep = ossWritten
 
+proc returnAllOpenCalls(tracer: var VmTracer) =
+  ## End of the recording: return every call still open (the root call
+  ## of a `static:` block, which ends without a `return`, and calls an
+  ## exception unwound), so each call's range ends at the last step.
+  while tracer.depth > 0:
+    closeOpenStep(tracer)
+    discard tracer.writer.registerReturn(@[])
+    dec tracer.depth
+
 proc finishStagedValues(tracer: var VmTracer) =
-  ## End of the recording: close the open step, and give any value still
-  ## staged to the last step written, without adding a step (§"Where the
-  ## recording ends with values still staged").
+  ## End of the recording: close the open step without adding a step
+  ## (§"Where the recording ends with values still staged").
   closeOpenStep(tracer)
-  if tracer.pendingValues.len > 0 and tracer.haveLastEmitted:
-    discard tracer.writer.amendLastStepValues(stagedValues(tracer))
-  tracer.pendingValues.setLen(0)
+  returnAllOpenCalls(tracer)
 
 proc findAutoFilter*(scriptPath: string): string =
   ## TF-M4: walk upward from `scriptPath`'s directory looking for a
@@ -1202,7 +1556,10 @@ proc initVmTracer*(outputPath: string, scriptPath: string,
     functions: initTable[string, uint64](),
     typeNames: initTable[string, uint64](),
     varnameIds: initTable[ItemId, uint64](),
-    pendingValues: @[],
+    stepPc: -1,
+    writtenVarnames: @[],
+    globalsSeen: @[],
+    globalsSeenIds: initHashSet[ItemId](),
     depth: 0,
     config: config,
     filter: composed.classifier,
@@ -1271,7 +1628,8 @@ proc initVmTracer*(outputPath: string, scriptPath: string,
     discard
   ok(tracer)
 
-proc traceStep*(tracer: var VmTracer, info: TLineInfo) =
+proc traceStep*(tracer: var VmTracer, info: TLineInfo, c: PCtx = nil,
+                frame: PStackFrame = nil, pc = -1) =
   ## Emit a Step event if the source position (file, line, col) changed
   ## since the last step. This avoids flooding on instructions that map
   ## to the same source position.
@@ -1288,20 +1646,29 @@ proc traceStep*(tracer: var VmTracer, info: TLineInfo) =
   ## so synthesised opcodes don't accidentally break dedup with a
   ## spurious "column 0" tag.
   ##
-  ## Values staged while the previous step was open go to that step when
-  ## this one closes it; values staged while no step was open go to this
-  ## step.
+  ## `c`, `frame` and `pc` are the VM, frame and instruction about to
+  ## execute: a step's values are read from its frame's registers when it
+  ## closes, at the last instruction it executed.
   # CTFS-M-CompileTimeFilter: drop all step emission while the VM is
   # inside a compile-time evaluation scope (static:, {.compileTime.}
   # proc bodies, macro/template body execution). The trace records
   # runtime behaviour only.
   if inCompileTimeContext(tracer):
     return
+  if c != nil and tracer.ctx != c:
+    tracer.ctx = c
+  template stillInOpenStep() =
+    # The instruction belongs to the open step: it is the last one the
+    # step executed so far, so the step's bindings are looked up there.
+    if frame != nil and frame == tracer.stepFrame and
+        tracer.openStep != ossNone:
+      tracer.stepPc = pc
   let fileIdx = int32(info.fileIndex)
   let line = info.line
 
   # Skip unknown/invalid line info
   if fileIdx < 0 or line == 0:
+    stillInOpenStep()
     return
 
   # Column-Aware-Replay: convert the parser's 0-based column (or -1 for
@@ -1319,6 +1686,7 @@ proc traceStep*(tracer: var VmTracer, info: TLineInfo) =
   # `unknownLineInfo` after a real one.
   if fileIdx == tracer.lastFileIndex and line == tracer.lastLine:
     if col1 < 0 or col1 == tracer.lastCol:
+      stillInOpenStep()
       return
 
   tracer.lastLine = line
@@ -1347,18 +1715,42 @@ proc traceStep*(tracer: var VmTracer, info: TLineInfo) =
       tracer.lastEmittedLine == uint64(line) and
       tracer.lastEmittedColumn == targetCol:
     # Still at the open step's position: no new step.
+    stillInOpenStep()
     return
   closeOpenStep(tracer)
-  # Values still staged were staged while no step was open; they belong
-  # to this step.
+  if frame != nil:
+    tracer.stepFrame = frame
+    tracer.stepPc = pc
   tracer.lastPathId = pathId
   tracer.lastEmittedLine = uint64(line)
   tracer.lastEmittedColumn = targetCol
   tracer.haveLastEmitted = true
   tracer.openStep = ossBuffered
 
+proc callArgs(tracer: var VmTracer, prc: PSym,
+              args: openArray[TFullReg]): seq[CallArg] =
+  ## One call argument per formal parameter of `prc`, in declaration
+  ## order: `args[i]` is the value passed for the (i+1)-th parameter.
+  result = @[]
+  if prc == nil or prc.typ == nil or prc.typ.n == nil:
+    return
+  let formals = prc.typ.n
+  for i in 1 ..< formals.len:
+    if i - 1 >= args.len:
+      break
+    if formals[i].kind != nkSym:
+      continue
+    let param = formals[i].sym
+    if param.name.s.endsWith(":type"):
+      continue
+    let reg = args[i - 1]
+    if reg.kind == rkNone:
+      continue
+    result.add(CallArg(varnameId: tracer.varnameIdFor(param),
+                       value: tracer.encodeRegValue(reg, valueType(param))))
+
 proc traceCall*(tracer: var VmTracer, prc: PSym, info: TLineInfo,
-                envNode: PNode = nil) =
+                envNode: PNode = nil, args: openArray[TFullReg] = []) =
   ## Emit a Call event.
   ##
   ## TF-M4b: gated on the function-side trace filter. If the callee's
@@ -1382,8 +1774,9 @@ proc traceCall*(tracer: var VmTracer, prc: PSym, info: TLineInfo,
   ## it walks through the existing `serializeNode` exactly like any
   ## other aggregate value, so cyclic-ref protection, the depth cap,
   ## and the M-ComplexTypes structural shape all carry over for free.
-  ## Non-closure calls keep the legacy empty-args call event so existing
-  ## snapshots stay byte-stable.
+  ##
+  ## `args` are the values passed for the callee's parameters, in order;
+  ## each becomes a call argument named after its parameter.
   if inCompileTimeContext(tracer):
     return
   var skip = false
@@ -1391,7 +1784,7 @@ proc traceCall*(tracer: var VmTracer, prc: PSym, info: TLineInfo,
   if skip:
     return
   closeOpenStep(tracer)
-  var args: seq[CallArg] = @[]
+  var args = callArgs(tracer, prc, args)
   if envNode != nil and envNode.kind != nkNilLit:
     # The env varname is conventionally `:env` (the same name the
     # lambdalifting pass uses for the hidden parameter). We intern it
@@ -1409,7 +1802,8 @@ proc traceCall*(tracer: var VmTracer, prc: PSym, info: TLineInfo,
     discard
   tracer.depth += 1
 
-proc traceReturn*(tracer: var VmTracer, prc: PSym) =
+proc traceReturn*(tracer: var VmTracer, prc: PSym,
+                  resultReg: TFullReg = TFullReg(kind: rkNone)) =
   ## Emit a Return event.
   ##
   ## TF-M4b: symmetric with `traceCall`. We re-classify the returning
@@ -1427,8 +1821,13 @@ proc traceReturn*(tracer: var VmTracer, prc: PSym) =
   closeOpenStep(tracer)
   if tracer.depth > 0:
     tracer.depth -= 1
-  # Use the default void-return marker (empty seq → VoidReturnMarker).
-  let res = tracer.writer.registerReturn(@[])
+  # `resultReg` is the returning frame's `result`; a proc without one
+  # returns the void marker (an empty seq).
+  var retVal: seq[byte] = @[]
+  if resultReg.kind != rkNone and prc != nil and prc.typ != nil and
+      prc.typ.returnType != nil and not isEmptyType(prc.typ.returnType):
+    retVal = tracer.encodeRegValue(resultReg, prc.typ.returnType)
+  let res = tracer.writer.registerReturn(retVal)
   if res.isErr:
     discard
 
@@ -1479,7 +1878,8 @@ proc traceRaise*(tracer: var VmTracer, info: TLineInfo,
     discard
 
 proc traceCatch*(tracer: var VmTracer, info: TLineInfo,
-                 exceptionTypeName: string) =
+                 exceptionTypeName: string, c: PCtx = nil,
+                 frame: PStackFrame = nil, pc = -1) =
   ## CTFS-M3: emit a `sekCatch` event at the handler-entry site.
   ##
   ## Called from `opcRaise` after the matching handler has been found and
@@ -1513,7 +1913,7 @@ proc traceCatch*(tracer: var VmTracer, info: TLineInfo,
   # underlying `traceStep` honours the same filter / dedup rules as a
   # normal line transition, so an except-handler in filtered code is
   # silently skipped, matching the behaviour at the raise site above.
-  traceStep(tracer, info)
+  traceStep(tracer, info, c, frame, pc)
 
   # `traceStep` may have early-returned (filtered path). In that case
   # `lastFileIndex` was still updated above the filter gate, but no
@@ -1533,94 +1933,79 @@ proc traceCatch*(tracer: var VmTracer, info: TLineInfo,
     discard
 
 proc traceAssignment*(tracer: var VmTracer, sym: PSym, reg: TFullReg,
-                      info: TLineInfo, typ: PType = nil) =
-  ## Buffer a Value event for a register-writing opcode.
+                      info: TLineInfo, typ: PType = nil,
+                      isGlobal = false) =
+  ## Note a write by a register-writing opcode.
   ##
-  ## CTFS-M-Varnames: `sym` is the source-level binding that owns the target
-  ## register slot, or `nil` when the slot is a compiler temporary. A
-  ## `nil` sym short-circuits — no value enters the trace, no synthetic
-  ## `r<N>` is minted, and the writer's varname pool stays bounded to
-  ## the count of user bindings the program actually defines.
+  ## A step's values are read when it closes (see the module header), so a
+  ## write is only noted: in `stepWrites`, which decides between visible
+  ## bindings of one name, and, for a global (written through an address,
+  ## so not found from the frame), in `globalsSeen`: its first write makes
+  ## it visible at every later step.
   ##
-  ## `info` is the writing opcode's source position (`c.debug[pc]` at the
-  ## call site), kept with the staged value.
-  ##
-  ## Hot path on hit: one Table lookup (`varnameIds`) for repeat
-  ## assignments + one CBOR encode + one append to `pendingValues`. The
-  ## first assignment to each binding additionally pays a single
-  ## `registerVarname` call against the writer's interning table.
-  # CTFS-M-CompileTimeFilter: drop assignment emission during
-  # compile-time evaluation. Without this, register writes inside
-  # `static:` blocks / macro bodies / {.compileTime.} initializers
-  # would queue up in `pendingValues` and then leak onto the next
-  # runtime step via the deferred flush path in `traceStep`.
+  ## CTFS-M-Varnames: `sym` is the source-level binding written, or `nil`
+  ## when the target is a compiler temporary, which never enters the trace.
+  ## `reg`, `info` and `typ` are the written value, the writing opcode's
+  ## position and the binding's type; the value is read again at the step.
+  ## `isGlobal` says `sym` is stored in `TCtx.globals`: the flag `sfGlobal`
+  ## does not, a top-level `for` variable carries it and lives in a
+  ## register.
+  discard reg
+  discard info
+  discard typ
+  # CTFS-M-CompileTimeFilter: nothing is recorded during compile-time
+  # evaluation.
   if inCompileTimeContext(tracer):
     return
   if sym == nil:
     return
-
-  # TF-M5-Prep-2 (Blocker 1): filter assignments by the symbol's
-  # *defining-file* path, not the currently-executing instruction's
-  # path. The VM still EXECUTES bodies of stdlib functions whose
-  # call_entry/call_exit was suppressed by `traceCall`'s function-side
-  # filter (TF-M4b), and CTFS-M-TraceSites wired `traceAssignment`
-  # inside arithmetic opcodes that fire from inside e.g. `system.$`.
-  # Without this guard, stdlib-internal symbols (`num`, `tmp`,
-  # `i\`gensym1`, package-config bindings) get buffered in
-  # `pendingValues` and then flushed onto the next user-visible step,
-  # polluting the varname pool with noise.
+  if tracer.stepWrites.len < 256:
+    tracer.stepWrites.add sym.itemId
+  if not isGlobal or sym.position <= 0:
+    return
+  # TF-M5-Prep-2 (Blocker 1): filter by the symbol's *defining-file* path,
+  # not the currently-executing instruction's path, so a stdlib global
+  # written by stdlib code the VM executes stays out of the trace.
   if shouldSkipPath(tracer, int32(sym.info.fileIndex)):
     return
+  if not tracer.globalsSeenIds.containsOrIncl(sym.itemId):
+    tracer.globalsSeen.add(sym)
 
-  var value = serializeVmValue(reg, typ)
-  let typeName = typeNameForReg(reg, typ)
-  let typeId = tracer.ensureTypeName(typeName)
-  # StepValues stores (varname, CBOR value), not VariableValue.typeId.
-  # The reader reconstructs the type ID from this top-level CBOR field.
-  let encodedTypeId = TypeId(typeId)
-  case value.kind
-  of vrkInt: value.intTypeId = encodedTypeId
-  of vrkFloat: value.floatTypeId = encodedTypeId
-  of vrkBool: value.boolTypeId = encodedTypeId
-  of vrkString: value.strTypeId = encodedTypeId
-  of vrkSequence: value.seqTypeId = encodedTypeId
-  of vrkTuple: value.tupleTypeId = encodedTypeId
-  of vrkStruct: value.structTypeId = encodedTypeId
-  of vrkVariant: value.variantTypeId = encodedTypeId
-  of vrkReference: value.refTypeId = encodedTypeId
-  of vrkRaw: value.rawTypeId = encodedTypeId
-  of vrkError: value.errorTypeId = encodedTypeId
-  of vrkNone: value.noneTypeId = encodedTypeId
-  of vrkBigInt: value.bigIntTypeId = encodedTypeId
-  of vrkChar: value.charTypeId = encodedTypeId
-  of vrkSet: value.setTypeId = encodedTypeId
-  of vrkEnum: value.enumTypeId = encodedTypeId
-  of vrkCell, vrkValueRef: discard # These wire variants carry no type ID.
-
-  let key = sym.itemId
-  var varnameId: uint64 = 0
-  tracer.varnameIds.withValue(key, idPtr):
-    varnameId = idPtr[]
-  do:
-    # CTFS-M-GensymDisplay: normalize the displayed varname by stripping
-    # Nim's ``\`gensymNN`` hygiene suffix. Per-symbol identity is keyed
-    # above by `sym.itemId`, so distinct gensym'd symbols stay distinct
-    # in `varnameIds` even when their display strings collide in the
-    # writer's interning pool.
-    let displayName = displayNameForVarname(sym.name.s)
-    let varRes = tracer.writer.registerVarname(displayName)
-    varnameId =
-      if varRes.isErr: 0'u64
-      else: varRes.get()
-    tracer.varnameIds[key] = varnameId
-
-  tracer.pendingValues.add(PendingValue(
-    value: VariableValue(
-      varnameId: varnameId,
-      data: encodeValue(value),
-    ),
-    info: info,
-  ))
+proc traceEvalRoot*(tracer: var VmTracer, c: PCtx, frame: PStackFrame,
+                    evaluated: PSym, info: TLineInfo) =
+  ## Record the evaluation a per-evaluation trace is made for as its root
+  ## call, before the first step: the macro `evaluated` with the arguments
+  ## of `frame` (its parameters' registers), or, when `evaluated` is nil,
+  ## the `static:` block at `info`, under the name `static`. Calls the
+  ## evaluation makes are its children. The macro's own `return` ends the
+  ## root call; a `static:` block's is ended by `closeVmTracer`.
+  if inCompileTimeContext(tracer):
+    return
+  tracer.ctx = c
+  var funcId = 0'u64
+  var args: seq[CallArg] = @[]
+  if evaluated != nil:
+    var skip = false
+    funcId = tracer.ensureFunctionForSym(evaluated, skip)
+    if skip:
+      return
+    if frame != nil and frame.slots.len > 1:
+      args = callArgs(tracer, evaluated,
+                      frame.slots.toOpenArray(1, frame.slots.high))
+  else:
+    const name = "static"
+    if name in tracer.functions:
+      funcId = tracer.functions[name]
+    else:
+      var path = ""
+      if int32(info.fileIndex) >= 0:
+        path = canonicalizePath(tracer, toFullPath(tracer.config, info.fileIndex))
+      let res = tracer.writer.registerFunctionAt(path, uint64(max(int(info.line), 1)), name)
+      funcId = if res.isErr: 0'u64 else: res.get()
+      tracer.functions[name] = funcId
+  closeOpenStep(tracer)
+  if tracer.writer.registerCall(funcId, args).isOk:
+    tracer.depth += 1
 
 proc traceIO*(tracer: var VmTracer, kind: EventLogKind, info: TLineInfo,
               payload: string) =
@@ -1699,8 +2084,12 @@ proc closeVmTracer*(tracer: ptr VmTracer): Result[void, string] =
   if tracer == nil:
     return ok()
 
-  # Close the open step and give values still staged to the last step.
+  # Close the open step and return every call still open.
   finishStagedValues(tracer[])
+  # The VM and its frames outlive the tracer, which is not managed memory:
+  # drop its references to them before it is freed.
+  tracer.ctx = nil
+  tracer.stepFrame = nil
 
   # Finalise the in-memory CTFS container (writes interning tables, stream
   # files and meta.dat into the container).

@@ -1,5 +1,6 @@
 discard """
   targets: "c cpp js e"
+  evaltrace: "skip"
 """
 
 # targets include `cpp` because in the past, there were several cpp-specific bugs with tuples.

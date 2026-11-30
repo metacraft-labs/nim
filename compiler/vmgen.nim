@@ -222,8 +222,12 @@ proc procIdForRegSymTable(c: PCtx): ItemId {.inline.} =
 proc openSlotOwner(c: PCtx; slot: int; sym: PSym; startPc: int) =
   ## CTFS-M-Varnames: `sym` holds register `slot` of the current proc from
   ## `startPc` on.
-  c.regSymTable.mgetOrPut((procIdForRegSymTable(c), slot), @[]).add(
-    SlotOwner(startPc: startPc, endPc: high(int), sym: sym))
+  let pid = procIdForRegSymTable(c)
+  let owners = addr c.regSymTable.mgetOrPut((pid, slot), @[])
+  if owners[].len == 0:
+    c.procBindingSlots.mgetOrPut(pid, @[]).add(slot)
+  owners[].add(SlotOwner(startPc: startPc, endPc: high(int), sym: sym))
+  inc c.regSymVersion
 
 proc endSlotOwner(c: PCtx; slot: int) {.inline.} =
   ## Register `slot` is being handed out again, so whichever binding held
@@ -232,6 +236,7 @@ proc endSlotOwner(c: PCtx; slot: int) {.inline.} =
   c.regSymTable.withValue((procIdForRegSymTable(c), slot), owners):
     if owners[].len > 0 and owners[][^1].endPc == high(int):
       owners[][^1].endPc = c.code.len
+      inc c.regSymVersion
 
 proc getFreeRegisterImpl(cc: PCtx; k: TSlotKind; start: int): TRegister =
   let c = cc.prc
@@ -382,10 +387,25 @@ proc genWhile(c: PCtx; n: PNode) =
       c.jmpBack(n, lab1)
       c.patch(lab2)
 
+proc endBlockSlotOwners(c: PCtx; blockStart: int) =
+  ## CTFS-M-Varnames: the bindings a block declared go out of scope where
+  ## it ends, whichever registers they were given (a fresh one, or one an
+  ## earlier block freed): their tenure ends at the next instruction.
+  let pid = procIdForRegSymTable(c)
+  c.procBindingSlots.withValue(pid, slots):
+    for slot in slots[]:
+      c.regSymTable.withValue((pid, slot), owners):
+        if owners[].len > 0 and owners[][^1].endPc == high(int) and
+            owners[][^1].startPc >= blockStart:
+          owners[][^1].endPc = c.code.len
+          inc c.regSymVersion
+
 proc genBlock(c: PCtx; n: PNode; dest: var TDest) =
   let oldRegisterCount = c.prc.regInfo.len
+  let blockStart = c.code.len
   withBlock(n[0].sym):
     c.gen(n[1], dest)
+  endBlockSlotOwners(c, blockStart)
 
   for i in oldRegisterCount..<c.prc.regInfo.len:
     #if c.prc.regInfo[i].kind in {slotFixedVar, slotFixedLet}:

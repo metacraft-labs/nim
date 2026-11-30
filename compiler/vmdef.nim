@@ -314,6 +314,14 @@ type
       ## once a binding's scope ends, and all top-level code (a `static:`
       ## block included) shares one numbering, so a write is named after
       ## the binding whose range contains the writing instruction.
+    procBindingSlots*: Table[ItemId, seq[int]]
+    regSymVersion*: int
+      ## Bumped whenever `regSymTable` changes, so a reader caching what
+      ## it resolved from the table knows when to resolve again.
+      ## The registers of each proc (same key as `regSymTable`) that some
+      ## user binding has held, in the order they were first handed to
+      ## one. The VM tracer walks it at every step to record every binding
+      ## visible in the frame, not only the one written there.
     # CTFS-M-TraceSites: side table mapping a PC (offset into c.code) of a
     # write-through-pointer instruction (`opcWrDeref`) to the user-source
     # global binding whose `c.globals[s.position-1]` is being mutated.

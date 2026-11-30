@@ -152,7 +152,30 @@
       "function_id": 0,
       "function": "directCallSite",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -166,7 +189,30 @@
       "function_id": 0,
       "function": "directCallSite",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -180,7 +226,30 @@
       "function_id": 0,
       "function": "directCallSite",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -194,7 +263,30 @@
       "function_id": 0,
       "function": "directCallSite",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "call_entry",
@@ -205,7 +297,26 @@
       "exit_step": 11,
       "depth": 1,
       "parent_call_key": 0,
-      "args": [],
+      "args": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ],
       "children": []
     },
     {
@@ -220,7 +331,30 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -234,7 +368,30 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -248,7 +405,30 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -262,7 +442,30 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 2,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -276,7 +479,30 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 2,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "call_exit",
@@ -301,7 +527,30 @@
       "function_id": 0,
       "function": "directCallSite",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 2,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "call_exit",
@@ -346,7 +595,19 @@
       "path": "<workdir>/tests/sourcemap/tvm_trace_function_attr_template.nim",
       "column": 1,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -357,7 +618,19 @@
       "path": "<workdir>/tests/sourcemap/tvm_trace_function_attr_template.nim",
       "column": 4,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -368,7 +641,19 @@
       "path": "<workdir>/tests/sourcemap/tvm_trace_function_attr_template.nim",
       "column": 3,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "call_entry",
@@ -379,7 +664,17 @@
       "exit_step": 28,
       "depth": 0,
       "parent_call_key": -1,
-      "args": [],
+      "args": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ],
       "children": [
         3
       ]
@@ -397,6 +692,17 @@
       "function": "pg",
       "depth": 0,
       "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
         {
           "varname_id": 3,
           "varname": "y",
@@ -422,7 +728,30 @@
       "function_id": 2,
       "function": "pg",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 3,
+          "varname": "y",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -436,7 +765,30 @@
       "function_id": 2,
       "function": "pg",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 3,
+          "varname": "y",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -450,7 +802,30 @@
       "function_id": 2,
       "function": "pg",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 3,
+          "varname": "y",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -464,7 +839,30 @@
       "function_id": 2,
       "function": "pg",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 3,
+          "varname": "y",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "call_entry",
@@ -475,7 +873,26 @@
       "exit_step": 26,
       "depth": 1,
       "parent_call_key": 2,
-      "args": [],
+      "args": [
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ],
       "children": []
     },
     {
@@ -490,7 +907,41 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -504,7 +955,41 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -518,7 +1003,41 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 0,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -532,7 +1051,41 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 2,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -546,7 +1099,41 @@
       "function_id": 1,
       "function": "inner",
       "depth": 1,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 0,
+          "varname": "a",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 1,
+          "varname": "b",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 2,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "call_exit",
@@ -571,7 +1158,30 @@
       "function_id": 2,
       "function": "pg",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 3,
+          "varname": "y",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 2,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -585,7 +1195,30 @@
       "function_id": 2,
       "function": "pg",
       "depth": 0,
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        },
+        {
+          "varname_id": 3,
+          "varname": "y",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 2,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "call_exit",
@@ -607,7 +1240,19 @@
       "path": "<workdir>/tests/sourcemap/tvm_trace_function_attr_template.nim",
       "column": 1,
       "step_kind": "sekAbsoluteStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 2,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 1,
+            "type_id": 0
+          }
+        }
+      ]
     }
   ]
 }

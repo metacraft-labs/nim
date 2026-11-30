@@ -103,7 +103,19 @@
       "path": "<workdir>/tests/sourcemap/tctfs_bootstrap_demo.nim",
       "column": 6,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "x",
+          "type_id": 0,
+          "type_name": "int",
+          "value": {
+            "kind": "Int",
+            "i": 3,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "io",

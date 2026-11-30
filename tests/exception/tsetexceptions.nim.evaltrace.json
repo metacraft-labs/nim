@@ -195,7 +195,89 @@
       "path": "<workdir>/tests/exception/tsetexceptions.nim",
       "column": 1,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "ex",
+          "type_id": 0,
+          "type_name": "ref CatchableError",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "test",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "test",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -206,7 +288,89 @@
       "path": "<workdir>/tests/exception/tsetexceptions.nim",
       "column": 21,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "ex",
+          "type_id": 0,
+          "type_name": "ref CatchableError",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "test",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "test",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -217,7 +381,89 @@
       "path": "<workdir>/tests/exception/tsetexceptions.nim",
       "column": 20,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "ex",
+          "type_id": 0,
+          "type_name": "ref CatchableError",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "test",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "test",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -228,7 +474,89 @@
       "path": "<workdir>/tests/exception/tsetexceptions.nim",
       "column": 1,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "ex",
+          "type_id": 0,
+          "type_name": "ref CatchableError",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "test",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "test",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
+            "type_id": 0
+          }
+        }
+      ]
     },
     {
       "kind": "step",
@@ -239,7 +567,89 @@
       "path": "<workdir>/tests/exception/tsetexceptions.nim",
       "column": 1,
       "step_kind": "sekDeltaStep",
-      "vars": []
+      "vars": [
+        {
+          "varname_id": 0,
+          "varname": "ex",
+          "type_id": 0,
+          "type_name": "ref CatchableError",
+          "value": {
+            "kind": "Reference",
+            "dereferenced": {
+              "kind": "Struct",
+              "field_values": [
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                },
+                {
+                  "kind": "String",
+                  "text": "test",
+                  "type_id": 0
+                },
+                {
+                  "kind": "Sequence",
+                  "elements": [],
+                  "is_slice": false,
+                  "type_id": 0
+                },
+                {
+                  "kind": "None",
+                  "type_id": 0
+                }
+              ],
+              "fields": [
+                [
+                  "parent",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "name",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "msg",
+                  {
+                    "kind": "String",
+                    "text": "test",
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "trace",
+                  {
+                    "kind": "Sequence",
+                    "elements": [],
+                    "is_slice": false,
+                    "type_id": 0
+                  }
+                ],
+                [
+                  "up",
+                  {
+                    "kind": "None",
+                    "type_id": 0
+                  }
+                ]
+              ],
+              "type_id": 0
+            },
+            "address": 1,
+            "mutable": true,
+            "type_id": 0
+          }
+        }
+      ]
     }
   ]
 }

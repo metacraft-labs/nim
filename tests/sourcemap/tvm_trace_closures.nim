@@ -22,8 +22,7 @@ discard """
 ##      is closure-shaped (`bb.kind == nkTupleConstr`).
 ##   2. `compiler/vm_trace.nim`'s `traceCall` serialises the env via
 ##      the existing `serializeNode` walker and emits it as a single
-##      `:env` CallArg. Non-closure calls keep the legacy empty-args
-##      shape so existing snapshots stay byte-stable.
+##      `:env` CallArg, after the call's parameter arguments.
 ##
 ## A third (orthogonal) change improves the function name for
 ## anonymous closures: `:anonymous` becomes
@@ -37,9 +36,10 @@ discard """
 ##      `makeAdder(5)`) and invokes each.
 ##   2. Asserts that the closure body appears in `functions[]` under
 ##      the new `<anon>@…:<line>` shape (not bare `:anonymous`).
-##   3. Asserts that each closure call_entry carries an args[] with a
-##      single `:env` arg whose serialised value contains the matching
-##      captured `x` (2 for `addTwo`, 5 for `addFive`).
+##   3. Asserts that each closure call_entry's last arg, after the
+##      closure's own parameters, is a `:env` arg whose serialised value
+##      contains the matching captured `x` (2 for `addTwo`, 5 for
+##      `addFive`).
 
 import std/[os, osproc, assertions, strutils]
 import results
@@ -126,13 +126,15 @@ proc collectClosureCalls(traceFile: string,
     if cr.isErr: continue
     let rec = cr.get
     if rec.functionId != closureFuncId: continue
-    doAssert rec.args.len == 1,
-      "closure call expected 1 arg, got " & $rec.args.len
-    let arg = rec.args[0]
+    # The call carries the closure's own parameters and, last, the
+    # captured environment as `:env`.
+    doAssert rec.args.len >= 1,
+      "closure call expected an :env arg, got " & $rec.args.len & " args"
+    let arg = rec.args[^1]
     let varRes = rdr.varname(arg.varnameId)
     doAssert varRes.isOk, "varname lookup failed for arg"
     doAssert varRes.get == ":env",
-      "closure arg name expected ':env', got '" & varRes.get & "'"
+      "closure's last arg name expected ':env', got '" & varRes.get & "'"
     let envVal = decodeArgValue(arg.value)
     let x = findCapturedInt(envVal)
     doAssert x != int.high,
