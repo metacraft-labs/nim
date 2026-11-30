@@ -6,10 +6,20 @@ discard """
 ## Benchmark: NimScript with/without --trace, target <2x overhead.
 ##
 ## Runs a compute-heavy NimScript (fibonacci, sorting) with and without
-## --trace using nim_trace, measures wall-clock time, reports overhead
-## ratio, and fails if it exceeds 2x.
+## --trace, five times each, interleaved, and compares the medians of the
+## CPU time (user + system) the compiler process used. It fails if tracing
+## more than doubles it.
+##
+## CPU time rather than wall-clock time: on a shared, loaded host the wall
+## clock measures the other processes as much as this one (the untraced run
+## alone was seen to vary 4x within one minute), so a wall-clock ratio
+## passes or fails by chance there. Interleaving the two kinds of run keeps
+## a change in load from favouring one of them. Where the CPU time of a
+## child process cannot be read (not POSIX), wall-clock time is used.
 
 import std/[os, osproc, times, strutils, assertions, algorithm]
+when defined(posix):
+  import std/posix
 
 const
   testsDir = currentSourcePath().parentDir
@@ -59,14 +69,29 @@ proc main() =
 main()
 """
 
+when defined(posix):
+  proc childrenCpu(): float =
+    ## CPU seconds (user + system) used so far by this process's waited-for
+    ## children.
+    var ru: Rusage
+    getrusage(RUSAGE_CHILDREN, addr ru)
+    float(ru.ru_utime.tv_sec) + float(ru.ru_utime.tv_usec) / 1e6 +
+      float(ru.ru_stime.tv_sec) + float(ru.ru_stime.tv_usec) / 1e6
+
 proc measure(nim, scriptFile: string, extraArgs: string = ""): float =
-  ## Run the script and return elapsed wall-clock seconds.
+  ## Run the script; return the CPU seconds it took (wall-clock seconds
+  ## where CPU time is not available).
   let cmd = nim & " e " & extraArgs & " " & scriptFile
-  let start = epochTime()
+  when defined(posix):
+    let before = childrenCpu()
+  else:
+    let start = epochTime()
   let (output, exitCode) = execCmdEx(cmd)
-  let elapsed = epochTime() - start
   doAssert exitCode == 0, "benchmark run failed: " & output
-  return elapsed
+  when defined(posix):
+    result = childrenCpu() - before
+  else:
+    result = epochTime() - start
 
 proc main() =
   # CTFS-M1: the VM trace emitter is unconditional in `bin/nim`; no
@@ -84,15 +109,12 @@ proc main() =
   # Warm-up run (populates filesystem caches, etc.)
   discard measure(nim, scriptFile)
 
-  # Run without tracing (3 iterations, take median)
-  var noTraceTimes: seq[float]
-  for i in 0 ..< 3:
+  # Five runs of each kind, interleaved; compare the medians.
+  const runs = 5
+  var noTraceTimes, traceTimes: seq[float]
+  for i in 0 ..< runs:
     noTraceTimes.add(measure(nim, scriptFile))
-
-  # Run with tracing (3 iterations, take median)
-  var traceTimes: seq[float]
-  for i in 0 ..< 3:
-    # Remove old trace file to avoid append
+    # Remove the old trace file to avoid appending to it
     if fileExists(traceFile):
       removeFile(traceFile)
     traceTimes.add(measure(nim, scriptFile, "--trace:" & traceFile))
@@ -100,8 +122,8 @@ proc main() =
   sort(noTraceTimes)
   sort(traceTimes)
 
-  let noTraceTime = noTraceTimes[1]  # median
-  let traceTime = traceTimes[1]      # median
+  let noTraceTime = noTraceTimes[runs div 2]  # median
+  let traceTime = traceTimes[runs div 2]      # median
 
   let ratio = if noTraceTime > 0.0:
     traceTime / noTraceTime
@@ -109,9 +131,10 @@ proc main() =
     1.0
 
   let overhead = (ratio - 1.0) * 100.0
+  let unit = when defined(posix): "s CPU" else: "s"
 
-  echo "Without --trace: " & formatFloat(noTraceTime, ffDecimal, 3) & "s"
-  echo "With    --trace: " & formatFloat(traceTime, ffDecimal, 3) & "s"
+  echo "Without --trace: " & formatFloat(noTraceTime, ffDecimal, 3) & unit
+  echo "With    --trace: " & formatFloat(traceTime, ffDecimal, 3) & unit
   echo "Ratio:           " & formatFloat(ratio, ffDecimal, 2) & "x"
   echo "Overhead:        " & formatFloat(overhead, ffDecimal, 1) & "%"
 
@@ -122,8 +145,8 @@ proc main() =
   doAssert ratio < 2.0,
     "FAIL: tracing overhead " & formatFloat(ratio, ffDecimal, 2) &
     "x exceeds 2x target (no-trace=" &
-    formatFloat(noTraceTime, ffDecimal, 3) & "s, trace=" &
-    formatFloat(traceTime, ffDecimal, 3) & "s)"
+    formatFloat(noTraceTime, ffDecimal, 3) & unit & ", trace=" &
+    formatFloat(traceTime, ffDecimal, 3) & unit & ")"
 
   removeDir(buildDir)
   echo "PASS: tvm_trace_benchmark - overhead " & formatFloat(ratio, ffDecimal, 2) & "x (< 2.0x)"
