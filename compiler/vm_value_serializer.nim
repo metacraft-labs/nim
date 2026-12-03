@@ -30,7 +30,7 @@
 ## carries the address so identity can be correlated, but recursion
 ## stops to prevent unbounded walks of cyclic graphs.
 
-import std/sets
+import std/[sets, strutils]
 import vmdef, ast, renderer
 import codetracer_trace_types
 
@@ -41,6 +41,11 @@ const
     ## empirically: handles realistic nested data structures with room
     ## to spare while keeping cyclic `ref` graphs from blowing the
     ## stack. Sub-values at the cap fall back to `vrkRaw`.
+  MaxAstSerializationDepth = 24
+    ## Ceiling on recursive Nim AST (`NimNode`) tree depth.
+  MaxAstSerializationNodes = 512
+    ## Ceiling on total AST nodes emitted for a single `NimNode` value so
+    ## massive macro-generated syntax trees stay compact in traces.
 
 proc truncateValue(s: string): string =
   if s.len > MaxValueStringLen:
@@ -56,6 +61,129 @@ proc rawFromNode(node: PNode): ValueRecord =
   except CatchableError:
     valStr = "<render error>"
   ValueRecord(kind: vrkRaw, rawStr: valStr, rawTypeId: NoneTypeId)
+
+proc isNimNodeType*(typ: PType): bool =
+  ## True when `typ` is Nim's compile-time AST handle type (`NimNode` /
+  ## `PNimrodNode` / `ref NimNodeObj`, or `untyped` / `typed` /
+  ## `varargs[untyped]` macro parameters). Such VM values hold syntax trees
+  ## rather than ordinary runtime aggregates and are serialized as structured
+  ## AST `vrkVariant` trees instead of raw `renderTree` strings.
+  var t = typ
+  while t != nil:
+    if t.sym != nil and t.sym.magic == mPNimrodNode:
+      return true
+    case t.kind
+    of tyUntyped, tyTyped:
+      return true
+    of tyVar, tyLent, tySink, tyAlias, tyGenericInst:
+      t = t.elementType
+    of tyStatic:
+      if t.hasElementType: t = t.elementType
+      else: return false
+    of tyVarargs:
+      if t.hasElementType: t = t.elementType
+      else: return false
+    of tyRef:
+      if t.hasElementType:
+        let elem = t.elementType
+        if elem != nil and elem.sym != nil and elem.sym.name.s == "NimNodeObj":
+          return true
+      return false
+    else:
+      return false
+  false
+
+proc astKindName*(k: TNodeKind): string =
+  ## Strip Nim's leading `nk` prefix from a `TNodeKind` name, matching
+  ## `std/macros.treeRepr` (e.g. `nkStmtList` -> `"StmtList"`,
+  ## `nkIdent` -> `"Ident"`, `nkIntLit` -> `"IntLit"`).
+  let s = $k
+  if s.startsWith("nk") and s.len > 2: s[2 .. ^1]
+  else: s
+
+proc serializeAstNode*(node: PNode, astTypeId: TypeId, depth: int,
+                       seen: var HashSet[uint64],
+                       budget: var int): ValueRecord =
+  ## Walk a Nim AST `PNode` recursively into a structured `vrkVariant` tree.
+  ##
+  ## Leaf nodes carry their scalar payload directly (`Ident` -> `vrkString`,
+  ## `IntLit` -> `vrkInt`, `Empty` -> `vrkNone`, etc.); branch nodes carry a
+  ## `vrkSequence` of their recursively serialized children. Every node is
+  ## stamped with `astTypeId` (`NimNode`) so debugger front-ends can render
+  ## both expandable AST trees in Variables and `treeRepr`-style tooltips at
+  ## any level of the tree.
+  if node.isNil:
+    return ValueRecord(kind: vrkNone, noneTypeId: astTypeId)
+  let kindName = astKindName(node.kind)
+  case node.kind
+  of nkEmpty, nkNilLit:
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkNone, noneTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  of nkIdent:
+    let identText = if node.ident != nil: node.ident.s else: ""
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkString, text: truncateValue(identText),
+                                               strTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  of nkSym:
+    let symText =
+      if node.sym != nil and node.sym.name != nil: node.sym.name.s
+      else: ""
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkString, text: truncateValue(symText),
+                                               strTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  of nkStrLit..nkTripleStrLit:
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkString, text: truncateValue(node.strVal),
+                                               strTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  of nkCharLit:
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkChar,
+                                               charVal: chr(node.intVal and 0xFF),
+                                               charTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  of nkIntLit..nkUInt64Lit:
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkInt, intVal: int64(node.intVal),
+                                               intTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  of nkFloatLit..nkFloat128Lit:
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkFloat, floatVal: float64(node.floatVal),
+                                               floatTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  of nkCommentStmt:
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkString, text: truncateValue(node.comment),
+                                               strTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  of nkType:
+    let typeText = if node.typ != nil: typeToString(node.typ) else: ""
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[ValueRecord(kind: vrkString, text: truncateValue(typeText),
+                                               strTypeId: NoneTypeId)],
+                       variantTypeId: astTypeId)
+  else:
+    discard
+
+  let address = cast[uint64](node)
+  if depth >= MaxAstSerializationDepth or budget <= 0 or address in seen:
+    return ValueRecord(kind: vrkVariant, discriminator: kindName,
+                       contents: @[rawFromNode(node)],
+                       variantTypeId: astTypeId)
+  dec budget
+  seen.incl(address)
+  var elems: seq[ValueRecord] = @[]
+  for i in 0 ..< node.safeLen:
+    elems.add serializeAstNode(node[i], astTypeId, depth + 1, seen, budget)
+  seen.excl(address)
+  let seqRec = ValueRecord(kind: vrkSequence, seqElements: elems,
+                           isSlice: false, seqTypeId: NoneTypeId)
+  ValueRecord(kind: vrkVariant, discriminator: kindName,
+              contents: @[seqRec], variantTypeId: astTypeId)
 
 proc enumSymbolName(typ: PType, ordinal: BiggestInt): string =
   ## Look up the enum symbol whose `position` matches `ordinal`. Falls
@@ -134,7 +262,8 @@ proc activeFieldNamesForVariant(typ: PType, discValue: BiggestInt): seq[string] 
           else: discard
 
 proc serializeNode*(node: PNode, typ: PType, depth: int,
-                    seen: var HashSet[uint64]): ValueRecord
+                    seen: var HashSet[uint64],
+                    astTypeId: TypeId = NoneTypeId): ValueRecord
   ## Forward declaration — recursive walker that, given a PNode plus a
   ## (possibly nil) PType hint, produces a structured ValueRecord. The
   ## `seen` set carries the addresses of ref-allocated nodes that are
@@ -429,12 +558,16 @@ proc serializeRef(node: PNode, typ: PType, depth: int,
               address: address, mutable: true, refTypeId: NoneTypeId)
 
 proc serializeNode*(node: PNode, typ: PType, depth: int,
-                    seen: var HashSet[uint64]): ValueRecord =
+                    seen: var HashSet[uint64],
+                    astTypeId: TypeId = NoneTypeId): ValueRecord =
   ## Recursive PNode → ValueRecord walker. Used both as the top-level
   ## entry (from `serializeVmValue` when `reg.kind == rkNode`) and to
   ## recurse into aggregate sub-values.
   if node.isNil:
     return ValueRecord(kind: vrkNone, noneTypeId: NoneTypeId)
+  if isNimNodeType(typ):
+    var budget = MaxAstSerializationNodes
+    return serializeAstNode(node, astTypeId, 0, seen, budget)
   if depth > MaxSerializationDepth:
     return rawFromNode(node)
 
@@ -531,7 +664,8 @@ proc serializeNode*(node: PNode, typ: PType, depth: int,
 
   rawFromNode(node)
 
-proc serializeVmValue*(reg: TFullReg, typ: PType = nil): ValueRecord =
+proc serializeVmValue*(reg: TFullReg, typ: PType = nil,
+                       astTypeId: TypeId = NoneTypeId): ValueRecord =
   ## Convert a VM register value into a ValueRecord for the trace.
   ## No `ref` types are allocated here — ValueRecord is a plain object.
   case reg.kind
@@ -566,7 +700,7 @@ proc serializeVmValue*(reg: TFullReg, typ: PType = nil): ValueRecord =
                          floatTypeId: NoneTypeId)
   of rkNode:
     var seen = initHashSet[uint64]()
-    result = serializeNode(reg.node, typ, 0, seen)
+    result = serializeNode(reg.node, typ, 0, seen, astTypeId)
   of rkRegisterAddr, rkNodeAddr:
     result = ValueRecord(kind: vrkRaw, rawStr: "<address>",
                          rawTypeId: NoneTypeId)

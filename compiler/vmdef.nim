@@ -349,6 +349,11 @@ type
     safePoints*: seq[int]      # used for exception handling
                               # XXX 'break' should perform cleanup actions
                               # What does the C backend do for it?
+    isExprFrame*: bool         # true for evalConstExprAux root frames compiled
+                              # via genExpr (c.prc.sym == nil), whose register
+                              # bindings live under ItemId(0, 0) in regSymTable
+                              # even when `prc` carries the enclosing module/proc
+                              # for VM stack traces.
   Profiler* = object
     tEnter*: float
     tos*: PStackFrame

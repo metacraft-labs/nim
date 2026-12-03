@@ -958,6 +958,8 @@ proc typeNameForReg(reg: TFullReg, typ: PType): string =
   ## Pick a reasonable type name for interning. Prefers the explicit `typ`,
   ## falls back to the register kind, finally an empty string.
   if typ != nil:
+    if isNimNodeType(typ):
+      return "NimNode"
     let resolved = typ.skipTypes({tyAlias, tyGenericInst})
     case resolved.kind
     of tyBool: return "bool"
@@ -1074,7 +1076,10 @@ proc encodeRegValue(tracer: var VmTracer, reg: TFullReg,
   ## value it points to.
   var value: ValueRecord
   let shown = shownReg(reg)
-  value = serializeVmValue(shown, typ)
+  let astTypeId =
+    if isNimNodeType(typ): TypeId(tracer.ensureTypeName("NimNode"))
+    else: NoneTypeId
+  value = serializeVmValue(shown, typ, astTypeId)
   stampTypeId(value, tracer.ensureTypeName(typeNameForReg(shown, typ)))
   encodeValue(value)
 
@@ -1084,9 +1089,12 @@ proc encodeNodeValue(tracer: var VmTracer, node: PNode,
 
 proc frameProcId(frame: PStackFrame): ItemId {.inline.} =
   ## Key of the frame's proc in the VM's binding tables (vmgen's
-  ## `procIdForRegSymTable`): top-level code has no proc.
-  if frame != nil and frame.prc != nil: frame.prc.itemId
-  else: ItemId(module: 0, item: 0)
+  ## `procIdForRegSymTable`): top-level code and `evalConstExprAux` root
+  ## frames (compiled via `genExpr` with `c.prc.sym == nil`) have no proc.
+  if frame != nil and frame.prc != nil and not frame.isExprFrame:
+    frame.prc.itemId
+  else:
+    ItemId(module: 0, item: 0)
 
 proc fingerprintNode(h: var Hash, n: PNode, budget: var int) =
   ## Mix everything the serializer reads from `n` into `h`. `budget` caps

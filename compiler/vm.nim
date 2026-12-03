@@ -582,7 +582,7 @@ proc resolveTracedSlotSym(c: PCtx, tos: PStackFrame, slot: int,
   ## module-body code (where `tos.prc == nil`) maps to the default
   ## `ItemId(module: 0, item: 0)`; otherwise the proc's own `itemId`.
   let pid =
-    if tos != nil and tos.prc != nil: tos.prc.itemId
+    if tos != nil and tos.prc != nil and not tos.isExprFrame: tos.prc.itemId
     else: ItemId(module: 0, item: 0)
   # The binding named is the one holding the register at the writing
   # instruction `pc`; registers are reused across bindings and temporaries.
@@ -2829,6 +2829,7 @@ proc evalConstExprAux(module: PSym; idgen: IdGenerator;
   c.mode = mode
   c.locals = initIntSet()
   c.cannotEval = false
+  let exprFrame = c.prc == nil or c.prc.sym == nil
   let start = genExpr(c, n, requiresValue = mode!=emStaticStmt)
   c.locals = oldLocals
   if c.cannotEval:
@@ -2836,7 +2837,7 @@ proc evalConstExprAux(module: PSym; idgen: IdGenerator;
   if c.code[start].opcode == opcEof: return newNodeI(nkEmpty, n.info)
   assert c.code[start].opcode != opcEof
   when debugEchoCode: c.echoCode start
-  var tos = PStackFrame(prc: prc, comesFrom: 0, next: nil)
+  var tos = PStackFrame(prc: prc, comesFrom: 0, next: nil, isExprFrame: exprFrame)
   newSeq(tos.slots, c.prc.regInfo.len)
   #for i in 0..<c.prc.regInfo.len: tos.slots[i] = newNode(nkEmpty)
   # CTFS-M-CompileTimeFilter: gate the trace tracer during compile-time

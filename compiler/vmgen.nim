@@ -2533,6 +2533,7 @@ proc genExpr*(c: PCtx; n: PNode, requiresValue = true): int =
     if requiresValue:
       globalError(c.config, n.info, "VM problem: dest register is not set")
     d = 0
+  endBlockSlotOwners(c, result)
   c.gABC(n, opcEof, d)
 
   #echo renderTree(n)
