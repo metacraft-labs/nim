@@ -2814,9 +2814,34 @@ proc interpreterCode*(c: PPassContext, n: PNode): PNode =
     result = n
   c.oldErrorCount = c.config.errorCounter
 
+proc maxLineInSubtree(n: PNode, fileIdx: FileIndex, curMax: uint32): uint32 =
+  result = curMax
+  if n == nil: return
+  if n.info.fileIndex == fileIdx and n.info.line > result:
+    result = n.info.line
+  for i in 0 ..< n.safeLen:
+    result = maxLineInSubtree(n[i], fileIdx, result)
+
+proc traceStaticMatches(n: PNode, trackPos: TLineInfo, outerInfo: TLineInfo): bool =
+  if n.info.fileIndex == trackPos.fileIndex and n.info.line == trackPos.line:
+    return true
+  if outerInfo.fileIndex == trackPos.fileIndex and outerInfo.line > 0'u32:
+    var minLine = outerInfo.line
+    if n.info.fileIndex == trackPos.fileIndex and n.info.line > 0'u32 and n.info.line < minLine:
+      minLine = n.info.line
+    let maxLine = maxLineInSubtree(n, trackPos.fileIndex, max(outerInfo.line, n.info.line))
+    if trackPos.line >= minLine and trackPos.line <= maxLine:
+      return true
+  if n.info.fileIndex == trackPos.fileIndex and n.info.line > 0'u32:
+    let maxLine = maxLineInSubtree(n, trackPos.fileIndex, n.info.line)
+    if trackPos.line >= n.info.line and trackPos.line <= maxLine:
+      return true
+  return false
+
 proc evalConstExprAux(module: PSym; idgen: IdGenerator;
                       g: ModuleGraph; prc: PSym, n: PNode,
-                      mode: TEvalMode): PNode =
+                      mode: TEvalMode,
+                      outerInfo: TLineInfo = unknownLineInfo): PNode =
   when defined(nimsuggest):
     if g.config.expandDone():
       return n
@@ -2860,8 +2885,7 @@ proc evalConstExprAux(module: PSym; idgen: IdGenerator;
   var savedVmTracer: pointer = nil
   if g.config.ideCmd == ideTraceStatic and c.vmTracer == nil:
     let trackPos = g.config.traceExpandPosition
-    if n.info.fileIndex == trackPos.fileIndex and
-       n.info.line == trackPos.line:
+    if traceStaticMatches(n, trackPos, outerInfo):
       let nimcache = getNimcacheDir(g.config)
       createDir(nimcache)
       let tracePath = string(nimcache /
@@ -2876,18 +2900,19 @@ proc evalConstExprAux(module: PSym; idgen: IdGenerator;
         # The block's evaluation is the trace's root call.
         traceEvalRoot(cast[ptr VmTracer](c.vmTracer)[], c, tos, nil, n.info)
 
-  result = rawExecute(c, start, tos).regToNode
+  try:
+    result = rawExecute(c, start, tos).regToNode
+  finally:
+    if traceStaticActive:
+      let tracer = cast[ptr VmTracer](c.vmTracer)
+      syncVmTracer(tracer)
+      discard closeVmTracer(tracer)
+      c.vmTracer = savedVmTracer
 
-  if traceStaticActive:
-    let tracer = cast[ptr VmTracer](c.vmTracer)
-    syncVmTracer(tracer)
-    discard closeVmTracer(tracer)
-    c.vmTracer = savedVmTracer
-
-  if c.vmTracer != nil:
-    leaveCompileTime(cast[ptr VmTracer](c.vmTracer)[])
+    if c.vmTracer != nil:
+      leaveCompileTime(cast[ptr VmTracer](c.vmTracer)[])
+    c.mode = oldMode
   if result.info.col < 0: result.info = n.info
-  c.mode = oldMode
 
 proc evalConstExpr*(module: PSym; idgen: IdGenerator; g: ModuleGraph; e: PNode): PNode =
   result = evalConstExprAux(module, idgen, g, nil, e, emConst)
@@ -2895,8 +2920,9 @@ proc evalConstExpr*(module: PSym; idgen: IdGenerator; g: ModuleGraph; e: PNode):
 proc evalStaticExpr*(module: PSym; idgen: IdGenerator; g: ModuleGraph; e: PNode, prc: PSym): PNode =
   result = evalConstExprAux(module, idgen, g, prc, e, emStaticExpr)
 
-proc evalStaticStmt*(module: PSym; idgen: IdGenerator; g: ModuleGraph; e: PNode, prc: PSym) =
-  discard evalConstExprAux(module, idgen, g, prc, e, emStaticStmt)
+proc evalStaticStmt*(module: PSym; idgen: IdGenerator; g: ModuleGraph; e: PNode, prc: PSym,
+                     outerInfo: TLineInfo = unknownLineInfo) =
+  discard evalConstExprAux(module, idgen, g, prc, e, emStaticStmt, outerInfo)
 
 proc setupCompileTimeVar*(module: PSym; idgen: IdGenerator; g: ModuleGraph; n: PNode) =
   discard evalConstExprAux(module, idgen, g, nil, n, emStaticStmt)
@@ -3041,26 +3067,29 @@ proc evalMacroCall*(module: PSym; idgen: IdGenerator; g: ModuleGraph; templInstC
         traceEvalRoot(cast[ptr VmTracer](c.vmTracer)[], c, tos, sym,
                       nOrig.info)
 
-  result = rawExecute(c, start.pc, tos).regToNode
+  try:
+    result = rawExecute(c, start.pc, tos).regToNode
+  finally:
+    # Tear down per-call tracing if we set it up, even when the macro
+    # raises a compile-time AssertionDefect / recoverable error.
+    if traceExpandActive:
+      let tracer = cast[ptr VmTracer](c.vmTracer)
+      syncVmTracer(tracer)
+      discard closeVmTracer(tracer)
+      c.vmTracer = savedVmTracer
 
-  # Tear down per-call tracing if we set it up.
-  if traceExpandActive:
-    let tracer = cast[ptr VmTracer](c.vmTracer)
-    syncVmTracer(tracer)
-    discard closeVmTracer(tracer)
-    c.vmTracer = savedVmTracer
+    # CTFS-M-CompileTimeFilter: balance the enterCompileTime above. We use
+    # the post-swap `c.vmTracer` because the ideTraceExpand swap restored
+    # the original pointer — i.e. it's the same tracer we incremented.
+    if c.vmTracer != nil:
+      leaveCompileTime(cast[ptr VmTracer](c.vmTracer)[])
 
-  # CTFS-M-CompileTimeFilter: balance the enterCompileTime above. We use
-  # the post-swap `c.vmTracer` because the ideTraceExpand swap restored
-  # the original pointer — i.e. it's the same tracer we incremented.
-  if c.vmTracer != nil:
-    leaveCompileTime(cast[ptr VmTracer](c.vmTracer)[])
+    dec(g.config.evalMacroCounter)
+    c.callsite = nil
+    c.mode = oldMode
 
   if result.info.line < 0: result.info = nOrig.info
 
   if cyclicTree(result): globalError(c.config, n.info, "macro produced a cyclic tree")
-  dec(g.config.evalMacroCounter)
-  c.callsite = nil
-  c.mode = oldMode
 
   # echo "return evalMacroCall: ", nOrig.info, " ", sym.name.s

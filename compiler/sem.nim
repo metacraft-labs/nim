@@ -496,6 +496,8 @@ proc semAfterMacroCall(c: PContext, call, macroResult: PNode,
       createDir(nimcache)
       let filename = nimcache / RelativeFile("expanded.nim")
       if c.config.macroSourcemap.isNil:
+        if not fileExists(filename):
+          writeFile(filename, "")
         c.config.macroSourcemap = MacroSourcemap(
           source: "",
           startLine: 1,

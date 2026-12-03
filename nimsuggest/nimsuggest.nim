@@ -1077,6 +1077,7 @@ proc executeNoHooksV3(cmd: IdeCmd, file: AbsoluteFile, dirtyfile: AbsoluteFile, 
     graph.suggestErrors.mgetOrPut(info.fileIndex, @[]).add suggest
 
   conf.ideCmd = cmd
+  conf.errorCounter = 0
 
   myLog fmt "cmd: {cmd}, file: {file}[{line}:{col}], dirtyFile: {dirtyfile}, tag: {tag}"
 
@@ -1298,6 +1299,7 @@ proc executeNoHooksV3(cmd: IdeCmd, file: AbsoluteFile, dirtyfile: AbsoluteFile, 
       # (e.g. the file was already compiled). Set it now and recompile.
       conf.traceExpandPosition = newLineInfo(fileIndex, line, col)
       conf.traceExpandResult = ""
+      conf.errorCounter = 0
 
       graph.markDirty fileIndex
       graph.markClientsDirty fileIndex
@@ -1325,6 +1327,7 @@ proc executeNoHooksV3(cmd: IdeCmd, file: AbsoluteFile, dirtyfile: AbsoluteFile, 
     if conf.traceExpandResult == "":
       conf.traceExpandPosition = newLineInfo(fileIndex, line, col)
       conf.traceExpandResult = ""
+      conf.errorCounter = 0
 
       graph.markDirty fileIndex
       graph.markClientsDirty fileIndex
@@ -1471,6 +1474,7 @@ else:
     var retval: seq[Suggest] = @[]
     let conf = nimsuggest.graph.config
     conf.ideCmd = cmd
+    conf.errorCounter = 0
     conf.writelnHook = proc (line: string) =
       retval.add(Suggest(section: ideMsg, doc: line))
     conf.suggestionResultHook = proc (s: Suggest) =
