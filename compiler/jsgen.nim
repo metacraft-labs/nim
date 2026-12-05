@@ -3019,6 +3019,14 @@ proc gen(p: PProc, n: PNode, r: var TCompRes) =
   of nkClosure:
     if jsNoLambdaLifting in p.config.legacyFeatures:
       gen(p, n[0], r)
+    elif n[0].kind == nkNilLit or (n[0].kind in {nkHiddenSubConv, nkHiddenStdConv, nkConv} and
+        n[0][1].kind == nkNilLit):
+      # `A(nil)` for a closure type `A` becomes a closure of a converted nil
+      # (`transf.generateThunk`), a closure with no routine. A nil
+      # closure is `null` on JS (`isNil` tests `=== null`); binding it emitted
+      # `null.bind(null)`, a TypeError.
+      r.res = rope"null"
+      r.kind = resExpr
     else:
       let tmp = getTemp(p)
       var a: TCompRes = default(TCompRes)
