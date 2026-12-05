@@ -34,7 +34,7 @@ import
   ropes, wordrecg, renderer,
   cgmeth, lowerings, sighashes, modulegraphs, lineinfos,
   transf, injectdestructors, sourcemap, astmsgs, pushpoppragmas,
-  mangleutils
+  mangleutils, varpartitions
 
 import pipelineutils
 
@@ -114,6 +114,8 @@ type
     # legacy: generatedParamCopies and up fields are used for jsNoLambdaLifting
     generatedParamCopies: IntSet
     up: PProc     # up the call chain; required for closure support
+    loopCursors: IntSet # loop variables bound to the yielded location
+                        # instead of a copy (see `computeLoopCursorsJs`)
 
 template config*(p: PProc): ConfigRef = p.module.config
 
@@ -1348,6 +1350,21 @@ proc genAsgnAux(p: PProc, x, y: PNode, noCopyNeeded: bool) =
 proc genAsgn(p: PProc, n: PNode) =
   genAsgnAux(p, n[0], n[1], noCopyNeeded=false)
 
+proc hasCopiedLoopVar(n: PNode): bool =
+  ## Whether `n` assigns a loop variable that `genFastAsgn` would deep-copy
+  ## into; only then is `computeLoopCursorsJs` worth running.
+  case n.kind
+  of nkFastAsgn:
+    result = n[0].kind == nkSym and n[0].sym.kind == skForVar and
+      n[0].typ.skipTypes(abstractInst).kind in {tyObject, tyTuple, tyArray}
+  of nkEmpty..nkNilLit, nkLambdaKinds, nkProcDef, nkFuncDef, nkMethodDef,
+      nkConverterDef, nkIteratorDef, nkMacroDef, nkTemplateDef:
+    result = false
+  else:
+    result = false
+    for child in n:
+      if hasCopiedLoopVar(child): return true
+
 proc genFastAsgn(p: PProc, n: PNode) =
   # 'shallowCopy' always produced 'noCopyNeeded = true' here but this is wrong
   # for code like
@@ -1356,7 +1373,8 @@ proc genFastAsgn(p: PProc, n: PNode) =
   # See bug #5933. So we try to be more compatible with the C backend semantics
   # here for 'shallowCopy'. This is an educated guess and might require further
   # changes later:
-  let noCopy = n[0].typ.skipTypes(abstractInst).kind in {tySequence, tyString}
+  let noCopy = n[0].typ.skipTypes(abstractInst).kind in {tySequence, tyString} or
+    (n[0].kind == nkSym and n[0].sym.kind == skForVar and n[0].sym.id in p.loopCursors)
   genAsgnAux(p, n[0], n[1], noCopyNeeded=noCopy)
 
 proc genSwap(p: PProc, n: PNode) =
@@ -2798,6 +2816,8 @@ proc genProc(oldProc: PProc, prc: PSym): Rope =
   var transformedBody = transformBody(p.module.graph, p.module.idgen, prc, {})
   if sfInjectDestructors in prc.flags:
     transformedBody = injectDestructorCalls(p.module.graph, p.module.idgen, prc, transformedBody)
+  if optCursorInference in p.config.options and hasCopiedLoopVar(transformedBody):
+    p.loopCursors = computeLoopCursorsJs(prc, transformedBody, p.module.graph)
 
   p.nested: genStmt(p, transformedBody)
 

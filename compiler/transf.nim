@@ -697,7 +697,13 @@ proc putArgInto(arg: PNode, formal: PType): TPutArgInto =
   case arg.kind
   of nkEmpty..nkNilLit:
     result = paDirectMapping
-  of nkDotExpr, nkDerefExpr, nkHiddenDeref:
+  of nkDotExpr, nkDerefExpr, nkHiddenDeref, nkCheckedFieldExpr:
+    # A checked field access (a field of a case object) is a field access
+    # plus a discriminant check, so it maps like ``nkDotExpr``. Treating it
+    # as an arbitrary expression bound the iterator's parameter to a
+    # temporary copy of the field, which the JS backend deep-copies: every
+    # ``for v in node.fields.values`` over a ``JsonNode`` cost a copy of the
+    # whole table.
     result = putArgInto(arg[0], formal)
   of nkAddr, nkHiddenAddr:
     result = putArgInto(arg[0], formal)

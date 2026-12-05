@@ -29,6 +29,7 @@
 ## for a high-level description of how borrow checking works.
 
 import ast, types, lineinfos, options, msgs, renderer, typeallowed, modulegraphs
+import std/intsets
 from trees import getMagic, isNoSideEffectPragma, stupidStmtListExpr
 from isolation_check import canAlias
 
@@ -109,6 +110,7 @@ type
     inConvHasDestructor: int
     owner: PSym
     g: ModuleGraph
+    sinkIsCopy: bool # JS backend: a `sink` argument is copied, never moved
 
 proc mutationAfterConnection(g: MutationInfo): bool {.inline.} =
   #echo g.maxMutation.int, " ", g.minConnection.int, " ", g.param
@@ -739,7 +741,8 @@ proc traverse(c: var Partitions; n: PNode) =
       let it = n[i]
       if i < L:
         let paramType = parameters[i].skipTypes({tyGenericInst, tyAlias})
-        if not paramType.isCompileTimeOnly and paramType.kind in {tyVar, tySink, tyOwned}:
+        if not paramType.isCompileTimeOnly and paramType.kind in {tyVar, tySink, tyOwned} and
+            not (c.sinkIsCopy and paramType.kind == tySink):
           var roots: seq[(PSym, int)] = @[]
           allRoots(it, roots, RootEscapes)
           if paramType.kind == tyVar:
@@ -926,8 +929,9 @@ proc computeLiveRanges(c: var Partitions; n: PNode) =
   else:
     for child in n: computeLiveRanges(c, child)
 
-proc computeGraphPartitions*(s: PSym; n: PNode; g: ModuleGraph; goals: set[Goal]): Partitions =
-  result = Partitions(owner: s, g: g, goals: goals)
+proc computeGraphPartitions*(s: PSym; n: PNode; g: ModuleGraph; goals: set[Goal];
+                             sinkIsCopy = false): Partitions =
+  result = Partitions(owner: s, g: g, goals: goals, sinkIsCopy: sinkIsCopy)
   if s.kind notin {skModule, skMacro}:
     let params = s.typ.n
     for i in 1..<params.len:
@@ -999,6 +1003,40 @@ proc checkBorrowedLocations*(par: var Partitions; body: PNode; config: ConfigRef
 
       #if par.s[rid].con.kind == isRootOf and dangerousMutation(par.graphs[par.s[rid].con.graphIndex], par.s[i]):
       #  cannotBorrow(config, s, par.graphs[par.s[rid].con.graphIndex])
+
+proc computeLoopCursorsJs*(s: PSym; n: PNode; g: ModuleGraph): IntSet =
+  ## The JS backend's counterpart of `computeCursors`, for loop variables.
+  ##
+  ## On JS an object, tuple or array value is a JS object, so an assignment
+  ## of one is a deep `nimCopy`. A `for` loop over a by-value iterator
+  ## (`pairs`, or `items` under `-d:nimNoLentIterators`) assigns every
+  ## yielded element to the loop variable that way, so a read-only loop over
+  ## a seq of large objects costs a deep copy of each element.
+  ##
+  ## The returned loop variables (by symbol id) may instead bind to the
+  ## yielded location by reference. A loop variable cannot be assigned or
+  ## passed as `var`, so the binding is observable only if the location
+  ## changes while the variable is alive, and this proc keeps only the
+  ## variables for which the cursor analysis the C backend uses for the same
+  ## purpose shows that it does not. `sink` parameters do not move on JS (the
+  ## callee copies what it keeps), so passing a loop variable to one does not
+  ## prevent the binding here, unlike on C.
+  ##
+  ## Only loop variables owned by `s` itself qualify: the loop variables of an
+  ## inlined iterator body are shared by every place it is inlined.
+  result = initIntSet()
+  var par = computeGraphPartitions(s, n, g, {cursorInference}, sinkIsCopy = true)
+  for i in 0 ..< par.s.len:
+    let v = addr(par.s[i])
+    if v.sym.kind == skForVar and v.sym.owner == s and
+        v.flags * {ownsData, preventCursor, isConditionallyReassigned} == {} and
+        v.sym.flags * {sfThread, sfGlobal} == {} and
+        v.sym.typ.skipTypes(abstractInst).kind in {tyObject, tyTuple, tyArray}:
+      let rid = root(par, i)
+      if par.s[rid].con.kind == isRootOf and dangerousMutation(par.graphs[par.s[rid].con.graphIndex], par.s[i]):
+        discard "the location may change while the loop variable is alive"
+      else:
+        result.incl v.sym.id
 
 proc computeCursors*(s: PSym; n: PNode; g: ModuleGraph) =
   var par = computeGraphPartitions(s, n, g, {cursorInference})
