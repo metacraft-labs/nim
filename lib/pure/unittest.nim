@@ -1647,6 +1647,72 @@ template testGroup*(name: string; body: untyped) {.dirty.} =
     let testGroupName {.used.} = name
     body
 
+proc checkpoint*(msg: string) =
+  ## Set a checkpoint identified by `msg`. Upon test failure all
+  ## checkpoints encountered so far are printed out. Example:
+  ##
+  ##   ```nim
+  ##   checkpoint("Checkpoint A")
+  ##   check((42, "the Answer to life and everything") == (1, "a"))
+  ##   checkpoint("Checkpoint B")
+  ##   ```
+  ##
+  ## outputs "Checkpoint A" once it fails.
+  checkpoints.add(msg)
+  # TODO: add support for something like SCOPED_TRACE from Google Test
+
+template fail* =
+  ## Print out the checkpoints encountered so far and quit if ``abortOnError``
+  ## is true. Otherwise, erase the checkpoints and indicate the test has
+  ## failed (change exit code and test status). This template is useful
+  ## for debugging, but is otherwise mostly used internally. Example:
+  ##
+  ##   ```nim
+  ##   checkpoint("Checkpoint A")
+  ##   complicatedProcInThread()
+  ##   fail()
+  ##   ```
+  ##
+  ## outputs "Checkpoint A" before quitting.
+  bind ensureInitialized, setProgramResult, recordProtocolFailure
+  when declared(testStatusIMPL):
+    when typeof(testStatusIMPL) is ptr TestStatus:
+      testStatusIMPL[] = TestStatus.FAILED
+    else:
+      testStatusIMPL = TestStatus.FAILED
+  else:
+    # No `testStatusIMPL` in scope: this `fail` is compiled outside a test
+    # body, which is where every `check` in a helper `proc` ends up. If a test
+    # is running on this thread, that is still the test that failed, and
+    # `runningTestStatus` reaches its status without needing the symbol.
+    #
+    # The `setProgramResult` fallback is kept for the case it was actually
+    # written for — a `fail` with no test running on this thread at all — and
+    # is unchanged there.
+    if runningTestStatus != nil:
+      runningTestStatus[] = TestStatus.FAILED
+    else:
+      setProgramResult 1
+
+  ensureInitialized()
+
+    # var stackTrace: string = nil
+  when declared(stackTrace):
+    recordProtocolFailure(checkpoints, stackTrace)
+  else:
+    recordProtocolFailure(checkpoints, "")
+
+  for formatter in formatters:
+    when declared(stackTrace):
+      formatter.failureOccurred(checkpoints, stackTrace)
+    else:
+      formatter.failureOccurred(checkpoints, "")
+
+  if abortOnError: quit(1)
+
+  checkpoints = @[]
+
+
 template testImpl(name: untyped; xfail: string; tags: openArray[string];
                   group: string; threadsRequired: int; deterministic: bool;
                   body: untyped) {.dirty.} =
@@ -1661,7 +1727,8 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
     exceptionTypeName, setProgramResult, protocolBodyHash, registerProtocolTest,
     resetProtocolTestState, ensureProtocolExitProc, shouldRunTest,
     protocolMode, pmRun, protocolDefaultGroup, runningTestStatus, enterEntry,
-    protocolEntryOwner, registerEntryTest
+    protocolEntryOwner, registerEntryTest, TestStatus, TestResult, checkpoint, fail,
+    protocolProjectDir, protocolRelativeFile, testStarted
 
   block:
     # `getAst` leaves `entryArgs` and its peers unbound, so like `suite`'s
@@ -1875,71 +1942,6 @@ macro test*(args: varargs[untyped]): untyped =
 
   result = getAst(testImpl(name, xfail, tags, group, threadsRequired,
                            deterministic, body))
-
-proc checkpoint*(msg: string) =
-  ## Set a checkpoint identified by `msg`. Upon test failure all
-  ## checkpoints encountered so far are printed out. Example:
-  ##
-  ##   ```nim
-  ##   checkpoint("Checkpoint A")
-  ##   check((42, "the Answer to life and everything") == (1, "a"))
-  ##   checkpoint("Checkpoint B")
-  ##   ```
-  ##
-  ## outputs "Checkpoint A" once it fails.
-  checkpoints.add(msg)
-  # TODO: add support for something like SCOPED_TRACE from Google Test
-
-template fail* =
-  ## Print out the checkpoints encountered so far and quit if ``abortOnError``
-  ## is true. Otherwise, erase the checkpoints and indicate the test has
-  ## failed (change exit code and test status). This template is useful
-  ## for debugging, but is otherwise mostly used internally. Example:
-  ##
-  ##   ```nim
-  ##   checkpoint("Checkpoint A")
-  ##   complicatedProcInThread()
-  ##   fail()
-  ##   ```
-  ##
-  ## outputs "Checkpoint A" before quitting.
-  bind ensureInitialized, setProgramResult, recordProtocolFailure
-  when declared(testStatusIMPL):
-    when typeof(testStatusIMPL) is ptr TestStatus:
-      testStatusIMPL[] = TestStatus.FAILED
-    else:
-      testStatusIMPL = TestStatus.FAILED
-  else:
-    # No `testStatusIMPL` in scope: this `fail` is compiled outside a test
-    # body, which is where every `check` in a helper `proc` ends up. If a test
-    # is running on this thread, that is still the test that failed, and
-    # `runningTestStatus` reaches its status without needing the symbol.
-    #
-    # The `setProgramResult` fallback is kept for the case it was actually
-    # written for — a `fail` with no test running on this thread at all — and
-    # is unchanged there.
-    if runningTestStatus != nil:
-      runningTestStatus[] = TestStatus.FAILED
-    else:
-      setProgramResult 1
-
-  ensureInitialized()
-
-    # var stackTrace: string = nil
-  when declared(stackTrace):
-    recordProtocolFailure(checkpoints, stackTrace)
-  else:
-    recordProtocolFailure(checkpoints, "")
-
-  for formatter in formatters:
-    when declared(stackTrace):
-      formatter.failureOccurred(checkpoints, stackTrace)
-    else:
-      formatter.failureOccurred(checkpoints, "")
-
-  if abortOnError: quit(1)
-
-  checkpoints = @[]
 
 template skip*(reason = "") =
   ## Mark the test as skipped. Should be used directly
