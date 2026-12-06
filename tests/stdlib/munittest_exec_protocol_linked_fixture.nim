@@ -5,11 +5,16 @@
 ##
 ## The stand-in is imported from a separate module, before `std/unittest`, as
 ## a real program imports nim-entrypoints. Under `-d:fixtureLateOwner` it is
-## imported after `std/unittest` instead, which a test-only build refuses.
+## imported after `std/unittest` instead, and under
+## `-d:fixtureOwnerAfterLastTest` after the last `suite` and `test`, where no
+## `suite` or `test` expands after it; a test-only build refuses both, at the
+## stand-in's claim on the note.
 
 when defined(fixtureLateOwner):
   import std/unittest
   import munittest_exec_protocol_standin
+elif defined(fixtureOwnerAfterLastTest):
+  import std/unittest
 else:
   import munittest_exec_protocol_standin
   import std/unittest
@@ -24,3 +29,6 @@ suite "linked":
   test "second":
     echo "marker: linked::second"
     check true
+
+when defined(fixtureOwnerAfterLastTest):
+  import munittest_exec_protocol_standin

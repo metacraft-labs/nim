@@ -114,7 +114,7 @@ jobs:
       - name: 'Clone nim-exec-protocols and nim-entrypoints siblings'
         shell: bash
         env:
-          NIM_EXEC_PROTOCOLS_REV: 47ea2e3f56d4b665913601c38f5d32b5d153ad48
+          NIM_EXEC_PROTOCOLS_REV: 09347aac2307ed4dd0d6554c79a307dc23811812
           NIM_ENTRYPOINTS_REV: 0c634c4080410e67be09dea142186eb41516c235
         run: |
           set -euo pipefail

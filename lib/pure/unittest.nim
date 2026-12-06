@@ -251,11 +251,20 @@
 ## `dist/nim-exec-protocols`, whose registry a program shares with every
 ## other library that answers protocols on its first argument: it is written
 ## only when no library has claimed the note (nim-entrypoints claims it when
-## it is imported). Import such a library before `std/unittest`. One that
-## claims the note after `std/unittest` wrote it stops the compile at the
-## next `suite` or `test` that expands where its names are visible or after
-## its claim; a program that imports it only after its last `suite` and
-## `test` is not caught, and would answer `test/1` twice.
+## it is imported). Import such a library before `std/unittest`.
+## `std/unittest` writes the note as one that answers at start-up (its tests
+## run, and the protocol is answered, from the code it runs when it is
+## initialised), so the registry refuses a library that claims the note
+## after it: the compile stops at that library's claim, naming both modules,
+## wherever that import sits, after the last `suite` and `test` too. The
+## refusal runs in the copy of nim-exec-protocols that the claiming library
+## imports, so that copy must be one whose `programNote` takes
+## `answersAtStartup`. For a library with an older copy, or one that does
+## not claim the note (reprobuild's `ct_test_unittest_parallel`), the next
+## `suite` or `test` that expands
+## where its names are visible, or after its claim, stops the compile with
+## this module's own message; imported after the last of them, it is not
+## caught, and the program would answer `test/1` twice.
 ##
 ## Programs built with nim-entrypoints
 ## -----------------------------------
@@ -1190,7 +1199,13 @@ when unittestTestOnlyBuild:
     if programNoteOwner() == "":
       addProgramProtocol(testProtocol, unittestNoteWriter, at)
       listed = programProtocols()
-      result.add programNote(unittestNoteWriter, listed, at)
+      # `answersAtStartup`: this module answers `test/1` from its own
+      # start-up code, before the program's main code runs, so a library
+      # that claims the note after this (nim-entrypoints imported later)
+      # stops the compile at its claim rather than becoming a second
+      # answerer the program cannot see.
+      result.add programNote(unittestNoteWriter, listed, at,
+                             answersAtStartup = true)
       owns = true
     result.add newConstStmt(ident"unittestOwnsTestProtocol", newLit(owns))
     result.add newConstStmt(ident"unittestNoteIds", newLit(listed))

@@ -134,6 +134,18 @@ proc expectContains(haystack, needle: string) =
 proc expectNotContains(haystack, needle: string) =
   doAssert not haystack.contains(needle), haystack & "\nunexpected: " & needle
 
+proc expectStartupRefusal(output: string) =
+  ## The compile stopped at nim-entrypoints' claim on the note (the real
+  ## package's or the stand-in's, which claims under the same names): the
+  ## registry refuses an owner once a library that answers at start-up,
+  ## `std/unittest` in a test-only build, has written the note. The message
+  ## is nim-exec-protocols' (`claimNoteOwner`), not `std/unittest`'s.
+  expectContains output, "nim-entrypoints (entrypoints) answers this " &
+    "program's protocols, but std/unittest was imported before entrypoints"
+  expectContains output, "answers test/1 itself when the program starts"
+  expectContains output, "import entrypoints (or a module that imports " &
+    "it) before std/unittest"
+
 proc markersRun(r: Run): seq[string] =
   ## The tests whose bodies ran, from their markers on standard output.
   for line in r.outp.splitLines:
@@ -709,7 +721,39 @@ main:
     "import std/unittest\nimport entrypoints\nimport entrypoints/tests\n"))
   let late = compileSource(nim, libDir, dir / "late_program.nim",
     "late_program", @paths & @["-d:entrypoint=tests"], expectFailure = true)
-  expectContains late.output, "import nim-entrypoints before std/unittest"
+  expectStartupRefusal(late.output)
+
+  # nim-entrypoints imported after the last `suite` and `test`, so no
+  # `suite` or `test` expands where its names are visible: only the
+  # registry can refuse it, in nim-entrypoints' claim, through the copy of
+  # nim-exec-protocols nim-entrypoints imports (the package at
+  # `execProtocolsSrc`, not the vendored copy), which must know that
+  # `std/unittest` answers at start-up.
+  let topLevelTests = """
+suite "blk":
+  test "one":
+    echo "marker: blk::one"
+    check true
+"""
+  writeFile(dir / "after_last_program.nim", "import std/unittest\n\n" &
+    topLevelTests & "\nimport entrypoints\nimport entrypoints/tests\n\n" &
+    "main:\n  echo \"main\"\n")
+  let afterLast = compileSource(nim, libDir, dir / "after_last_program.nim",
+    "after_last_program", @paths & @["-d:entrypoint=tests"],
+    expectFailure = true)
+  expectStartupRefusal(afterLast.output)
+  # Negative controls. The same program with nim-entrypoints imported first
+  # compiles and carries one note, nim-entrypoints'; and the late program in
+  # a build that is not test-only compiles, since std/unittest then wrote no
+  # note and answers nothing.
+  writeFile(dir / "first_program.nim",
+    "import entrypoints\nimport entrypoints/tests\nimport std/unittest\n\n" &
+    topLevelTests & "\nmain:\n  echo \"main\"\n")
+  checkNote(nim, libDir, compileSource(nim, libDir, dir / "first_program.nim",
+    "first_program", @paths & @["-d:entrypoint=tests"]).exe, @["test/1"])
+  checkNote(nim, libDir, compileSource(nim, libDir,
+    dir / "after_last_program.nim", "after_last_program_classic",
+    @paths & @["-d:entrypoint=main,tests"]).exe, @["test/1"])
 
   checkTwoCopies(nim, libDir, execProtocolsSrc, "package")
 
@@ -769,14 +813,30 @@ proc main() =
     let linked = place("munittest_exec_protocol_linked_fixture.nim", linkedDir)
     checkLinked(nim, libDir, compileSource(nim, libDir, linked, "linked_program",
       ["-d:entrypoint=tests"]).exe)
-    let late = compileSource(nim, libDir, linked, "late_owner",
-      ["-d:entrypoint=tests", "-d:fixtureLateOwner"], expectFailure = true)
-    expectContains late.output,
+    # The stand-in imported after std/unittest, before its `suite`, and
+    # after its last `test`: in a test-only build the stand-in's claim on
+    # the note stops the compile, also where no `suite` or `test` expands
+    # after it. The second is the case `std/unittest`'s own check at a
+    # `suite` or `test` cannot see.
+    for (name, define) in [("late_owner", "-d:fixtureLateOwner"),
+        ("owner_after_last_test", "-d:fixtureOwnerAfterLastTest")]:
+      let late = compileSource(nim, libDir, linked, name,
+        ["-d:entrypoint=tests", define], expectFailure = true)
+      expectStartupRefusal(late.output)
+      # A classic build has nothing to refuse: std/unittest wrote no note,
+      # and the stand-in imported late is just another module.
+      checkNote(nim, libDir, compileSource(nim, libDir, linked,
+        name & "_classic", [define]).exe, @[])
+    # A stand-in that does not claim the note, imported after std/unittest
+    # but before its `suite`: std/unittest's own check stops the compile
+    # where the `suite` expands and the stand-in's names are visible.
+    let unclaimed = compileSource(nim, libDir, linked, "late_unclaimed",
+      ["-d:entrypoint=tests", "-d:fixtureLateOwner", "-d:standinClaimsNothing"],
+      expectFailure = true)
+    expectContains unclaimed.output, "std/unittest: this test-only " &
+      "program's tests are answered by nim-entrypoints"
+    expectContains unclaimed.output,
       "import nim-entrypoints before std/unittest"
-    # A classic build has nothing to refuse: the stand-in imported late is
-    # just another module.
-    discard compileSource(nim, libDir, linked, "late_owner_classic",
-      ["-d:fixtureLateOwner"])
 
     checkVendoredCopy()
     checkSecondCopy(nim, libDir)

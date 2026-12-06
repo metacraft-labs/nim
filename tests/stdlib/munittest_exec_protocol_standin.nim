@@ -16,7 +16,14 @@
 import std/envvars
 import "../../dist/nim-exec-protocols/src/exec_protocols/registry"
 
-static: claimNoteOwner("nim-entrypoints", "entrypoints")
+when not defined(standinClaimsNothing):
+  static: claimNoteOwner("nim-entrypoints", "entrypoints")
+else:
+  # Its names without its claim, as a library that does not use the
+  # registry shows itself (reprobuild's `ct_test_unittest_parallel`), or
+  # one whose copy of the registry does not refuse a late claim: only
+  # `std/unittest`'s own check, where `suite` and `test` expand, sees it.
+  discard
 
 proc entryArgs*(): seq[string] =
   ## nim-entrypoints' signature; never called by `std/unittest`.
