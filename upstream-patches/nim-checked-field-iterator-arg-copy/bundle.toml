@@ -1,0 +1,25 @@
+# Fork-carried as part of metacraft-labs/nim `codetracer` 36d796bb3. The
+# transf.putArgInto change is identical. The fork commit also adds a JS
+# loop-variable cursor analysis (varpartitions.computeLoopCursorsJs) and
+# tests/js/tloopvar_binds_by_reference.nim; neither is sent here, because
+# upstream devel already elides that copy through its own JS cursor inference
+# (c7ea004ca, #25948), and that test passes unmodified at base_sha, so it is
+# not evidence for this PR. Bench numbers in PR.md were measured with
+# compilers bootstrapped from base_sha and from base_sha + fix.patch.
+[upstream]
+repo = "nim-lang/Nim"
+base_branch = "devel"
+base_sha = "f0b212c81ea4187af37e07150e290b1b94039baa"
+
+[fork]
+repo = "<your-gh-user>/Nim"
+
+[pr]
+branch = "fix-checked-field-iterator-arg-copy"
+title = "transf: map a checked field argument of an inline iterator like a field"
+body = "PR.md"
+patches = ["fix.patch"]
+
+[review]
+# Identifiers of the private code base this fix came from.
+forbid = ['codetracer', 'reprobuild', 'gpu-server', 'high-mem-server', 'holdsNil', 'groupStepsByLine', 'resolveBuiltin', 'sudoku', '/tmp/', '/home/', 'nimjs', 'agents-to-dev']

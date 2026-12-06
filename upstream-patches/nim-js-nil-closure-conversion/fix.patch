@@ -1,0 +1,82 @@
+From 06da93e2cbaaba37f1b2f0727275ba0fc69facb5 Mon Sep 17 00:00:00 2001
+From: Zahary Karadjov <zahary@metacraft-labs.com>
+Date: Sun, 6 Dec 2026 11:07:00 +0200
+Subject: [PATCH] jsgen: a nil converted to a closure type is null, not
+ null.bind(null)
+
+`A(nil)` for a closure type `A` becomes a closure whose routine is a
+converted nil (`transf.generateThunk`). The JS backend bound it like any
+closure and emitted
+
+    Temporary1 = null.bind(null); Temporary1.ClP_0 = null; ...
+
+which throws `TypeError: Cannot read properties of null (reading 'bind')`
+at run time. A nil closure is `null` on JS (`isNil` tests `=== null`), so
+generate that when the closure's routine is the nil literal, directly or
+under a conversion.
+
+tests/stdlib/ttables.nim's #23587 block (`getOrDefault(k, A(nil))`) hits
+this when run on the JS target; tests/js/tnil_closure_conv.nim covers it
+directly.
+
+Signed-off-by: Zahary Karadjov <zahary@metacraft-labs.com>
+---
+ compiler/jsgen.nim             |  8 ++++++++
+ tests/js/tnil_closure_conv.nim | 26 ++++++++++++++++++++++++++
+ 2 files changed, 34 insertions(+)
+ create mode 100644 tests/js/tnil_closure_conv.nim
+
+diff --git a/compiler/jsgen.nim b/compiler/jsgen.nim
+index 794301d2c..f53ce5ff5 100644
+--- a/compiler/jsgen.nim
++++ b/compiler/jsgen.nim
+@@ -3089,6 +3089,14 @@ proc gen(p: PProc, n: PNode, r: var TCompRes) =
+   of nkClosure:
+     if jsNoLambdaLifting in p.config.legacyFeatures:
+       gen(p, n[0], r)
++    elif n[0].kind == nkNilLit or (n[0].kind in {nkHiddenSubConv, nkHiddenStdConv, nkConv} and
++        n[0][1].kind == nkNilLit):
++      # `A(nil)` for a closure type `A` becomes a closure of a converted nil
++      # (`transf.generateThunk`), a closure with no routine. A nil
++      # closure is `null` on JS (`isNil` tests `=== null`); binding it emitted
++      # `null.bind(null)`, a TypeError.
++      r.res = rope"null"
++      r.kind = resExpr
+     else:
+       let tmp = getTemp(p)
+       var a: TCompRes = default(TCompRes)
+diff --git a/tests/js/tnil_closure_conv.nim b/tests/js/tnil_closure_conv.nim
+new file mode 100644
+index 000000000..571a7d661
+--- /dev/null
++++ b/tests/js/tnil_closure_conv.nim
+@@ -0,0 +1,26 @@
++discard """
++  output: '''
++true
++true
++true
++'''
++"""
++
++# `A(nil)` for a closure type `A` is a closure with no routine. The JS backend
++# bound it like a real closure and emitted `null.bind(null)`, which threw a
++# TypeError at run time (tests/stdlib/ttables.nim's #23587 block on JS).
++
++import std/tables
++
++type A = proc ()
++
++proc take(a: A): bool = a.isNil
++
++proc main =
++  echo take(A(nil))
++  let a = A(nil)
++  echo a.isNil
++  let repo = initTable[uint32, A]()
++  echo repo.getOrDefault(uint32(1), A(nil)).isNil
++
++main()
+-- 
+2.54.0
+

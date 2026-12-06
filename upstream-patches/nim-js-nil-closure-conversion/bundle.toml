@@ -1,0 +1,19 @@
+# Fork-carried as metacraft-labs/nim `codetracer` b5104766c; the jsgen change
+# and tests/js/tnil_closure_conv.nim are identical to the fork commit.
+[upstream]
+repo = "nim-lang/Nim"
+base_branch = "devel"
+base_sha = "f0b212c81ea4187af37e07150e290b1b94039baa"
+
+[fork]
+repo = "<your-gh-user>/Nim"
+
+[pr]
+branch = "fix-js-nil-closure-conversion"
+title = "jsgen: a nil converted to a closure type is null, not null.bind(null)"
+body = "PR.md"
+patches = ["fix.patch"]
+
+[review]
+# Identifiers of the private code base this fix came from.
+forbid = ['codetracer', 'reprobuild', 'gpu-server', 'high-mem-server', '/tmp/', '/home/', 'nimjs', 'agents-to-dev']

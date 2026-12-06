@@ -1,0 +1,159 @@
+From 8b93c31bd2ac7a8698c4c0ae5cc5b68b37da99a7 Mon Sep 17 00:00:00 2001
+From: Zahary Karadjov <zahary@metacraft-labs.com>
+Date: Sun, 6 Dec 2026 11:07:00 +0200
+Subject: [PATCH] transf: map a checked field argument of an inline iterator
+ like a field
+
+`putArgInto` decides how an argument of an inline iterator is bound when
+the iterator is inlined. A plain field access (`nkDotExpr`) is mapped
+straight into the iterator body, but a field of a case object arrives as
+`nkCheckedFieldExpr` (the field access plus its discriminant check), which
+had no case and fell through to `paFastAsgn`: the parameter was bound to a
+temporary holding a copy of the field.
+
+On the JS backend that assignment is a deep `nimCopy`, so every
+`for k, v in node` over a `JsonNode` object (`pairs(node.fields)`) copied
+the whole `OrderedTable`, keys included, once per walk; the cost grew with
+the key length even when the keys were never read. On C the temporary is
+a bitwise copy inside a proc, but a full `=copy` of the table when the
+field's root is a global.
+
+Map `nkCheckedFieldExpr` like `nkDotExpr`: the discriminant check still
+runs, at each access. Iterating `x.caseField` now behaves like iterating
+an ordinary field, on both backends: in-place updates made by the loop
+body are visible to the iterator instead of being hidden by a snapshot.
+
+tests/iter/titer_checked_field_arg.nim checks that on c and js; on js it
+also checks by object identity that `values` yields the table's own
+entries.
+
+Signed-off-by: Zahary Karadjov <zahary@metacraft-labs.com>
+---
+ compiler/transf.nim                    |  7 +-
+ tests/iter/titer_checked_field_arg.nim | 96 ++++++++++++++++++++++++++
+ 2 files changed, 102 insertions(+), 1 deletion(-)
+ create mode 100644 tests/iter/titer_checked_field_arg.nim
+
+diff --git a/compiler/transf.nim b/compiler/transf.nim
+index 808eac136..a9aea8de5 100644
+--- a/compiler/transf.nim
++++ b/compiler/transf.nim
+@@ -764,7 +764,12 @@ proc putArgInto(arg: PNode, formal: PType; borrowedFirstArg = false): TPutArgInt
+   case arg.kind
+   of nkEmpty..nkNilLit:
+     result = paDirectMapping
+-  of nkDotExpr, nkDerefExpr, nkHiddenDeref:
++  of nkDotExpr, nkDerefExpr, nkHiddenDeref, nkCheckedFieldExpr:
++    # A checked field access (a field of a case object) is a field access
++    # plus a discriminant check, so it maps like ``nkDotExpr``. Treating it
++    # as an arbitrary expression bound the iterator's parameter to a
++    # temporary copy of the field: a deep copy on the JS backend, and a full
++    # `=copy` on C when the field's root is a global.
+     result = putArgInto(arg[0], formal)
+   of nkAddr, nkHiddenAddr:
+     result = putArgInto(arg[0], formal)
+diff --git a/tests/iter/titer_checked_field_arg.nim b/tests/iter/titer_checked_field_arg.nim
+new file mode 100644
+index 000000000..f6db3a158
+--- /dev/null
++++ b/tests/iter/titer_checked_field_arg.nim
+@@ -0,0 +1,96 @@
++discard """
++  targets: "c js"
++  matrix: "; -d:release"
++"""
++
++# An inline iterator called on a field of a case object (`node.fields` of a
++# `JsonNode`) used to bind its parameter to a temporary copy of the field,
++# which the JS backend deep-copies: every `for k, v in node` over a JObject
++# cost a copy of the whole table, keys included. The field now maps into the
++# iterator like any other field access, on both backends.
++
++import std/[json, tables, strutils, times, monotimes]
++when defined(js): import std/jsffi
++
++type
++  Kind = enum kA, kB
++  Big = object
++    id: int
++    name: string
++  Node = ref object
++    case kind: Kind
++    of kA:
++      t: OrderedTable[string, int]
++      u: OrderedTable[string, Big]
++    of kB: s: seq[int]
++
++block the_iterator_sees_the_field_itself:
++  let n = Node(kind: kA)
++  n.t["a"] = 1
++  n.t["b"] = 2
++  var seen: seq[int]
++  for k, v in n.t.pairs:
++    if k == "a": n.t["b"] = 20 # update in place, no growth
++    seen.add v
++  doAssert seen == @[1, 20], $seen
++
++block checked_field_of_seq:
++  let n = Node(kind: kB, s: @[1, 2, 3])
++  var total = 0
++  for x in n.s: total += x
++  doAssert total == 6
++
++block wrong_branch_still_raises:
++  let n = Node(kind: kB)
++  var raised = false
++  try:
++    for k, v in n.t.pairs: discard
++  except FieldDefect:
++    raised = true
++  when compileOption("fieldChecks"):
++    doAssert raised
++
++when defined(js):
++  proc identity_of_yielded_values() =
++    # `values` yields the table's own entries (`lent`). Through a copy of the
++    # table they were different JS objects; through the field they are not.
++    let n = Node(kind: kA)
++    n.u["a"] = Big(id: 1, name: "a")
++    n.u["b"] = Big(id: 2, name: "b")
++    var same = 0
++    var keys: seq[string]
++    for k in n.u.keys: keys.add k
++    var i = 0
++    for v in n.u.values:
++      if toJs(v) == toJs(n.u[keys[i]]): inc same
++      inc i
++    doAssert same == 2, "the table was copied: " & $same & " of 2 entries are the originals"
++  identity_of_yielded_values()
++
++proc mkObj(keyLen: int): JsonNode =
++  result = newJObject()
++  for i in 0 ..< 1000:
++    result[$i & repeat('k', keyLen)] = newJInt(i)
++
++# Printed for information only: the checks above are the assertions, and a
++# wall-clock bound would flake on a loaded host.
++proc walkTime(o: JsonNode): float =
++  result = 1e18
++  for round in 0 ..< 5:
++    let t0 = getMonoTime()
++    var acc = 0
++    for w in 0 ..< 20:
++      for _, c in o.pairs: acc += c.num.int
++      for c in o.fields.values: acc += c.num.int
++      for k in o.keys: acc += 1
++    doAssert acc > 0
++    let d = float((getMonoTime() - t0).inNanoseconds)
++    if d < result: result = d
++
++proc report_walk_times() =
++  let short = walkTime(mkObj(1))
++  let long = walkTime(mkObj(4000))
++  echo "JObject walk time: 1-byte keys ", short, " ns, 4000-byte keys ", long, " ns"
++
++report_walk_times()
++echo "ok"
+-- 
+2.54.0
+
