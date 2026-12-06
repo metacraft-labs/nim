@@ -1,7 +1,8 @@
 discard """
   output: '''
+
 [Suite] conformance
-  [OK] holds
+holds ran
 '''
 """
 

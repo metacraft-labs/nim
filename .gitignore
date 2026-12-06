@@ -72,7 +72,12 @@ testament.db
 /csources_v2
 /csources_v3
 
-/dist/
+# `dist/` holds trees koch clones and the dev shell's links to sibling
+# checkouts; only the copy the standard library imports is committed
+# (dist/nim-exec-protocols/VENDORED.md).
+/dist/*
+!/dist/nim-exec-protocols/
+!/dist/nim-exec-protocols/LICENSE
 # /lib/fusion # fusion is now unbundled; `git status` should reveal if it's there so users can act on it
 
 # Private directories and files (IDEs)
