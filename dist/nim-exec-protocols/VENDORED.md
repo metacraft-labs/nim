@@ -7,7 +7,7 @@ the repository, and `lib/pure/unittest.nim` imports them by a path relative
 to itself.
 
 - Source: <https://github.com/metacraft-labs/nim-exec-protocols>
-- Revision: `09347aac2307ed4dd0d6554c79a307dc23811812` (2026-12-06)
+- Revision: `ffcab4137f468ffd1b9b5341c3452dbc606a8c0e` (2026-12-08)
 - License: Apache-2.0, in `LICENSE` next to this file.
 - Files: `src/exec_protocols/{ids,payload,record,writer,registry}.nim`,
   byte for byte as they are at that revision. The reader
@@ -21,7 +21,7 @@ to itself.
   8be276ab2c6aaf30b446c18ee22aaaf67029946e src/exec_protocols/ids.nim
   8c2750befd38b8a819400968fa47ecb03c0e6902 src/exec_protocols/payload.nim
   7b608d161d17972dec576c59ff15d6df0b55422d src/exec_protocols/record.nim
-  e95567dc1b383a33058274c20227a65a113fabef src/exec_protocols/registry.nim
+  1e98a947681b90a8582b7de51b4414b954f18045 src/exec_protocols/registry.nim
   50038a2e5592494c8b4a6679ce84b29741e3e9fb src/exec_protocols/writer.nim
   ```
 

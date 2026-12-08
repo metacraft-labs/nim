@@ -3,13 +3,27 @@
 ## test rather than by testament, because it carries a failing test on
 ## purpose.
 ##
-## Every test body prints a marker on standard output, so a run shows which
-## bodies ran and in what order. The suite body writes to standard output on
-## its own account, which under `test/1` must stay there (nothing is
-## redirected). Two tests share the short name `add`, and two share a whole
-## qualified name (`twin`): both compile, and are listed with their own ids.
+## Every test body prints a marker on standard output (`marker: `), and so
+## does the module's code between the tests (`init: `), so a run shows which
+## bodies ran, in what order, and where the module's own code ran: in a
+## test-only build all of it once, before any test, and in a classic build
+## where it is written. The suite `math`'s own code prints `suite: math`
+## (in a test-only build it runs for the listing and for each of its tests
+## that runs), and writes to standard output on its own account, which
+## under `test/1` must stay there (nothing is redirected). Two tests
+## share the short name `add`, and two share a whole qualified name
+## (`twin`): both compile, and are listed with their own ids.
 
 import std/[envvars, syncio, unittest]
+
+echo "init: top"
+
+# Read by the test `main returned` (`-d:fixtureMainReturned`): a test-only
+# build runs its tests after this module's code has returned, and before its
+# global variables are destroyed, so the test sees both as they are at the
+# end (an exit procedure would run after `greeting` was destroyed).
+var mainCodeReturned = false
+let greeting = "hel" & "lo"
 
 when defined(fixtureAbort):
   # A failing test ends the process from inside its body.
@@ -21,6 +35,9 @@ test "outside":
 
 suite "math":
   echo "suite body noise"
+  echo "suite: math"
+  # A suite's variable, read by its tests.
+  let factors = @[2, 3]
 
   test "add":
     echo "marker: math::add"
@@ -28,7 +45,7 @@ suite "math":
 
   test "mul":
     echo "marker: math::mul"
-    check 2 * 3 == 7
+    check factors[0] * factors[1] == 7
 
   test "skipped":
     echo "marker: math::skipped"
@@ -84,3 +101,11 @@ when defined(fixtureLineBreak):
   suite "names":
     test "line\nbreak":
       echo "marker: names::line break"
+
+when defined(fixtureMainReturned):
+  test "main returned":
+    echo "marker: main returned ", mainCodeReturned, " ", greeting
+    check mainCodeReturned and greeting == "hello"
+
+echo "init: end"
+mainCodeReturned = true

@@ -10,7 +10,7 @@
 ## compile time:
 ##
 ## * ``addProgramProtocol(id, by)`` adds an id to the program's list, the
-##   ids the program's own start-up code answers. A repeated id counts once.
+##   ids the program answers. A repeated id counts once.
 ##   ``programProtocols()`` is the list, in the order the ids were added.
 ## * ``claimNoteOwner(owner, module)``: a library that controls a later
 ##   point in the program, where every id is known (nim-entrypoints'
@@ -19,12 +19,7 @@
 ## * ``programNote(writer, ids)`` returns the statement that writes the
 ##   program's one note, listing ``ids``. A library that is not the owner
 ##   writes the note only when no owner has claimed it (``programNoteOwner() ==
-##   ""``), and then refuses the unanswered ids itself. A library that
-##   answers its ids from its own start-up code, before the program's main
-##   code runs (a test framework that runs a test-only program's tests when
-##   it is initialised), says so: ``programNote(writer, ids, where,
-##   answersAtStartup = true)``, with ``writer`` the module a program
-##   imports to get it.
+##   ""``), and then refuses the unanswered ids itself.
 ##
 ## The pattern for a library that answers a protocol itself, in a macro
 ## that expands in the program's main module::
@@ -45,15 +40,7 @@
 ##
 ## * when the owner then writes the same ids (the owner adds nothing of its
 ##   own), ``programNote`` returns no statement: the note that was written
-##   already lists the program's ids, and the program carries one note.
-##   The program still has one answerer when the writer answers from the
-##   program's main code (a command-line library's parser, which runs
-##   inside the code the owner controls);
-## * when the note was written by a library that answers at start-up, the
-##   owner's claim stops the compile, whatever the ids: that library would
-##   answer before the owner's code runs, and the program would have two
-##   answerers. The message names both modules and the fix: import the
-##   owner's module before the writer's;
+##   already lists the program's ids, and the program carries one note;
 ## * when the owner, or ``addProgramProtocol``, would add an id the written
 ##   note does not list, the compile stops with a message that names where
 ##   the note was written and the fix: import the owner's module before
@@ -62,16 +49,19 @@
 ## A second note is never written: two writers that disagree stop the
 ## compile instead.
 ##
+## **One answerer.** Every library that writes the note answers from the
+## program's main code, never from its own start-up code (the code that
+## runs when its module is initialised): a command-line library's answer is
+## the program's own parser, and a test framework runs its registered tests
+## only when the library that owns the program's arguments asks for them,
+## or itself after the program's main code. So an owner that finds the note
+## already written answers the same ids in its place, and the program has
+## one answerer whichever library wrote the note.
+##
 ## **One registry per compile, whatever the copy.** The state is kept in
 ## the compiler's ``std/macrocache`` under fixed keys, not in module
 ## variables, so two copies of this module in one program (a standard
 ## library that vendors this package, and the package itself) share it.
-## Whether the note's writer answers at start-up is kept under a key of its
-## own (``startup/1``), which a copy from before it never sets: such a
-## copy's note is taken over as a note of the same ids always was, so a
-## standard library's older copy and a newer package still build one note
-## together, and the refusal starts when the copy is updated and its
-## writer passes ``answersAtStartup``.
 ##
 ## Everything here runs at compile time only: call it from a macro or a
 ## ``static:`` block. The readers (``programProtocols``, ``programNoteOwner``,
@@ -92,12 +82,6 @@ const
   registryState = CacheTable"exec_protocols.registry.state/1"
     ## ``owner``: [owner, module]. ``written``: [writer, where, ids...].
     ## Each key is set once: a cache table cannot change a value.
-  startupState = CacheTable"exec_protocols.registry.startup/1"
-    ## ``written``: [writer] when the note's writer answers its ids from
-    ## its own start-up code (``programNote(answersAtStartup = true)``).
-    ## Set together with ``registryState["written"]``. A key of its own,
-    ## not a field of ``written``: a copy of this module from before it
-    ## reads every element of ``written`` after the second as an id.
 
 proc fail(message: string; where: NimNode) {.compileTime.} =
   if where.isNil:
@@ -152,10 +136,6 @@ template noteWritten*(): bool =
   ## Whether the program's note has been written (``programNote``).
   registryState.hasKey("written")
 
-template writtenAtStartup(): bool =
-  ## Whether the note's writer answers its ids at start-up.
-  startupState.hasKey("written")
-
 type Written = tuple[writer, where: string; ids: seq[string]]
 
 template writtenBy(): Written =
@@ -208,12 +188,6 @@ proc claimNoteOwner*(owner, module: string) {.compileTime.} =
   ## ``module`` is what a program imports to get the owner, for the message
   ## that tells a program to import it earlier. A second, different owner
   ## stops the compile; the same owner again changes nothing.
-  ##
-  ## When a library that answers its ids at start-up wrote the note before
-  ## the owner's module was imported, stops the compile, naming both
-  ## modules: the owner's code would answer the same protocols after that
-  ## library's start-up code had answered them, so the program would have
-  ## two answerers whether or not the ids agree.
   if registryState.hasKey("owner"):
     let current = programNoteOwner()
     if current != owner:
@@ -221,29 +195,15 @@ proc claimNoteOwner*(owner, module: string) {.compileTime.} =
         "Executable Protocol Note; a program carries one note, written by " &
         "one of them", nil)
     return
-  if noteWritten() and writtenAtStartup():
-    let w = writtenBy()
-    fail(owner & " (" & module & ") answers this program's protocols, but " &
-      w.writer & " was imported before " & module & ": it already wrote " &
-      "the program's Executable Protocol Note at " & w.where & ", listing " &
-      listText(w.ids) & ", and answers " & listText(w.ids) & " itself " &
-      "when the program starts, so the program would have two answerers; " &
-      "import " & module & " (or a module that imports it) before " &
-      w.writer & " (or before the first module that imports it)", nil)
   registryState["owner"] = nnkBracket.newTree(newLit(owner), newLit(module))
 
 proc programNote*(writer: string; ids: openArray[string];
-                  where: NimNode = nil; answersAtStartup = false): NimNode
-    {.compileTime.} =
+                  where: NimNode = nil): NimNode {.compileTime.} =
   ## The statement that writes the program's one note, listing ``ids``, for
   ## a macro to return at a module's top level (``execProtocolNote``).
   ## ``writer`` names the library that writes it, for messages; the owner
   ## writes under the name it claimed the note with. ``where`` is a node of
-  ## the caller's, whose position messages name. ``answersAtStartup`` says
-  ## that the writer's own start-up code answers ``ids``, before the
-  ## program's main code runs; ``writer`` is then the module a program
-  ## imports to get it (``std/unittest``, say), which the messages tell a
-  ## program to import after the owner.
+  ## the caller's, whose position messages name.
   ##
   ## * When another library claimed the note (``claimNoteOwner``), stops
   ##   the compile: a library that is not the owner adds its ids with
@@ -282,5 +242,3 @@ proc programNote*(writer: string; ids: openArray[string];
       listed.add(id)
       record.add(newLit(id))
   registryState["written"] = record
-  if answersAtStartup:
-    startupState["written"] = nnkBracket.newTree(newLit(writer))
