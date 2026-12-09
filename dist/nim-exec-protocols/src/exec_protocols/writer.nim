@@ -6,10 +6,12 @@
 ##   import exec_protocols/[ids, writer]
 ##   embedExecProtocols([testProtocol, completeRequestProtocol])
 ##
-## The call belongs at the top level of a module. It formats the document at
-## compile time (a malformed id, or a document over the size limit, stops
-## the compile) and emits code that places one record carrying it where the
-## target's object format keeps notes (``exec_protocols/record``):
+## The call belongs at the top level of a module; a macro may also return
+## ``execProtocolNote``'s statement in a routine's body (below). It formats
+## the document at compile time (a malformed id, or a document over the size
+## limit, stops the compile) and emits code that places one record carrying
+## it where the target's object format keeps notes
+## (``exec_protocols/record``):
 ##
 ## * C, C++ and Objective-C backends, ELF targets: an ``SHT_NOTE`` section
 ##   ``.note.exec-protocols`` with alignment 4, which the linker puts in a
@@ -33,7 +35,10 @@
 ## code refers to it.
 ##
 ## ``execProtocolNote`` returns the same code as a ``NimNode`` for a macro
-## that computes the ids itself; ``noteCSource`` and ``noteJsSource`` return
+## that computes the ids itself. The record is placed at the C file's scope
+## also when the macro expands in a routine's body, but it is then in the
+## program only when the routine's code is generated: a routine the program
+## never calls carries no record; ``noteCSource`` and ``noteJsSource`` return
 ## the emitted text, for a build tool that writes the record into C it
 ## generates.
 ##
@@ -182,7 +187,10 @@ func fnv1a(s: string): uint32 =
 proc execProtocolNote*(ids: openArray[string];
                        where: NimNode = nil): NimNode {.compileTime.} =
   ## The statement that embeds a note listing ``ids`` (see the module
-  ## documentation), for a macro to return at a module's top level. A
+  ## documentation), for a macro to return at a module's top level or in a
+  ## routine's body. Either way the record is placed at the file's scope of
+  ## the module's C file; in a routine it is part of the program only when
+  ## the routine's code is generated, that is when the program calls it. A
   ## malformed id or an oversized document stops the compile with an error
   ## at ``where`` (a node of the caller's, or the current macro call when
   ## nil).
@@ -207,14 +215,39 @@ proc execProtocolNote*(ids: openArray[string];
     for i in countdown(7, 0):
       hex.add("0123456789abcdef"[int((h shr (4 * i)) and 15)])
     let symbol = "nimExecProtocolsNote" & $count & "_" & hex
-    let code =
-      if defined(js): noteJsSource(document, symbol)
-      else: noteCSource(document, symbol)
-    # The array form of ``emit``: its strings reach the output verbatim. The
-    # plain string form would read every backquote as a reference to a Nim
-    # symbol, and the JavaScript template literal is quoted with backquotes.
-    nnkPragma.newTree(nnkExprColonExpr.newTree(ident"emit",
-      nnkBracket.newTree(newLit(code))))
+    if defined(js):
+      # The array form of ``emit``: its strings reach the output verbatim.
+      # The plain string form would read every backquote as a reference to a
+      # Nim symbol, and the JavaScript template literal is quoted with
+      # backquotes. In a routine the literal is part of the routine's code,
+      # where the scan finds it as well.
+      return nnkPragma.newTree(nnkExprColonExpr.newTree(ident"emit",
+        nnkBracket.newTree(newLit(noteJsSource(document, symbol)))))
+    # C, C++ and Objective-C: the record's declarations, preprocessor lines
+    # included, must stand at the C file's scope. A top-level ``emit`` is
+    # written there, but one inside a routine (a macro that expands in a
+    # procedure's body) becomes a statement of the routine's C body, where
+    # they do not compile. The declaration of a ``{.global.}`` variable is
+    # written at the file's scope from either place, so the record goes in
+    # front of the declaration of an unused one, through ``codegenDecl``
+    # (https://nim-lang.org/docs/manual.html#implementation-specific-pragmas-codegendecl-pragma):
+    # its format puts the variable's type and name at ``$#`` and reads ``$$``
+    # as a ``$``. The leading line break starts the record's first
+    # preprocessor line at a line's start, whatever the compiler writes
+    # before the format.
+    var format = "\n"
+    for c in noteCSource(document, symbol):
+      if c == '$':
+        format.add("$$")
+      else:
+        format.add(c)
+    format.add("\n$# $#")
+    let holder = genSym(nskVar, symbol & "Holder")
+    result = nnkVarSection.newTree(nnkIdentDefs.newTree(
+      nnkPragmaExpr.newTree(holder, nnkPragma.newTree(ident"global",
+        ident"used", nnkExprColonExpr.newTree(ident"codegenDecl",
+          newLit(format)))),
+      newDotExpr(ident"system", ident"int8"), newEmptyNode()))
 
 macro embedExecProtocols*(ids: static openArray[string]): untyped =
   ## Embeds a note listing ``ids`` in the program. Call it at the top level

@@ -111,13 +111,14 @@ jobs:
       # sit next to this one, and prints SKIPPED otherwise. nim-exec-protocols
       # is pinned at the revision dist/nim-exec-protocols/VENDORED.md names;
       # move both pins with that revision. nim-entrypoints is pinned at a
-      # revision whose tests entry takes and runs the tests std/unittest
-      # registers in a test-only build.
+      # revision that declares each of its entry points in the shared
+      # registry, so a test-only std/unittest program that also uses it
+      # stops the compile.
       - name: 'Clone nim-exec-protocols and nim-entrypoints siblings'
         shell: bash
         env:
-          NIM_EXEC_PROTOCOLS_REV: ffcab4137f468ffd1b9b5341c3452dbc606a8c0e
-          NIM_ENTRYPOINTS_REV: 4c2645bc7418c3a8f88a078c1b9a3d6864564597
+          NIM_EXEC_PROTOCOLS_REV: 48f0ebdb90c9a723fc33df15d1198bfad37045f1
+          NIM_ENTRYPOINTS_REV: 51e8bd1d51c31eb03b180ff12869d4976b57a034
         run: |
           set -euo pipefail
           parent="$(cd "$GITHUB_WORKSPACE/.." && pwd)"

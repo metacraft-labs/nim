@@ -1,13 +1,14 @@
 # nim-exec-protocols, vendored
 
-`std/unittest` writes the Executable Protocol Note of a test-only program
-(`-d:entrypoint=tests`) through these modules. A standard library module
-cannot import a Nimble package, so the modules it needs are kept here, in
-the repository, and `lib/pure/unittest.nim` imports them by a path relative
-to itself.
+`std/unittest` declares the tests entry of a test-only program
+(`-d:entrypoint=tests`) and writes its Executable Protocol Note through these
+modules. A standard library module cannot import a Nimble package, so the
+modules it needs are kept here, in the repository, and the module that
+defines the tests entry, `lib/std/private/unittestentry.nim`, imports them by
+a path relative to itself.
 
 - Source: <https://github.com/metacraft-labs/nim-exec-protocols>
-- Revision: `ffcab4137f468ffd1b9b5341c3452dbc606a8c0e` (2026-12-08)
+- Revision: `48f0ebdb90c9a723fc33df15d1198bfad37045f1` (2026-12-09)
 - License: Apache-2.0, in `LICENSE` next to this file.
 - Files: `src/exec_protocols/{ids,payload,record,writer,registry}.nim`,
   byte for byte as they are at that revision. The reader
@@ -21,8 +22,8 @@ to itself.
   8be276ab2c6aaf30b446c18ee22aaaf67029946e src/exec_protocols/ids.nim
   8c2750befd38b8a819400968fa47ecb03c0e6902 src/exec_protocols/payload.nim
   7b608d161d17972dec576c59ff15d6df0b55422d src/exec_protocols/record.nim
-  1e98a947681b90a8582b7de51b4414b954f18045 src/exec_protocols/registry.nim
-  50038a2e5592494c8b4a6679ce84b29741e3e9fb src/exec_protocols/writer.nim
+  a283c1aee8a6adba6483dd0eff36e4ce943654a7 src/exec_protocols/registry.nim
+  8bf9631737ce4510eb2997425b6e146a89099a4d src/exec_protocols/writer.nim
   ```
 
 The files are committed, unlike the other trees under `dist/` (koch's

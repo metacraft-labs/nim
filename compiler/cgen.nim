@@ -2664,19 +2664,6 @@ proc finalCodegenActions*(graph: ModuleGraph; m: BModule; n: PNode) =
     if m.config.exc == excGoto and getCompilerProc(graph, "nimTestErrorFlag") != nil:
       cgsym(m, "nimTestErrorFlag")
 
-    # `nimMainModuleCodeReturned`: when a module of the program defines a
-    # compilerproc of that name, it is called once the main module's own
-    # top-level code has returned, before the global destructors below run.
-    # A library that has to act after the program's main code, on the
-    # program's variables, uses it: an exit procedure runs only after those
-    # destructors (`std/unittest` runs a test-only build's registered tests
-    # there when no other component took them). Nothing is called, and no
-    # code is emitted, when no module defines it. A program has at most one
-    # such procedure.
-    const mainCodeReturnedHook = "nimMainModuleCodeReturned"
-    if getCompilerProc(graph, mainCodeReturnedHook) != nil:
-      n.add callCodegenProc(graph, mainCodeReturnedHook, m.module.info)
-
     if {optGenStaticLib, optGenDynLib, optNoMain} * m.config.globalOptions == {}:
       for i in countdown(high(graph.globalDestructors), 0):
         n.add graph.globalDestructors[i]

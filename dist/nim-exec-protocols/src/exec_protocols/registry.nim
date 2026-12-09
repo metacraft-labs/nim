@@ -1,5 +1,6 @@
 ## exec_protocols/registry: one note per program, whichever library writes
-## it and in whichever order the program imports them.
+## it and in whichever order the program imports them, and the program's
+## entry points, each stating whether it can share the executable.
 ##
 ## Several libraries in one program can answer protocols on the program's
 ## first argument: a command-line library answers ``complete-request/1``, a
@@ -20,18 +21,26 @@
 ##   program's one note, listing ``ids``. A library that is not the owner
 ##   writes the note only when no owner has claimed it (``programNoteOwner() ==
 ##   ""``), and then refuses the unanswered ids itself.
+## * ``addProgramEntry(name, by, combinable)`` declares an entry point the
+##   library puts in the program (``main``, the program's own command line;
+##   ``tests``; ``complete``; ...) and states whether it can be combined
+##   with other entry points in one executable. ``programEntries()`` lists
+##   the declarations.
 ##
 ## The pattern for a library that answers a protocol itself, in a macro
 ## that expands in the program's main module::
 ##
-##   addProgramProtocol(completeRequestProtocol, "mylib's myStatement")
+##   addProgramEntry("main", "mylib's myStatement (mylib)",
+##     combinable = true, node)
+##   addProgramProtocol(completeRequestProtocol, "mylib's myStatement", node)
 ##   if programNoteOwner() == "":
 ##     result = programNote("mylib's myStatement", programProtocols(), node)
 ##     # ... and the code that refuses an id not in programProtocols()
 ##
 ## and for the owner: ``static: claimNoteOwner("mylib", "mylib")`` at the
-## top level of its module, then, at the point it controls, its own ids
-## together with ``programProtocols()`` passed to ``programNote``.
+## top level of its module, an ``addProgramEntry`` for each entry it puts
+## in the program, then, at the point it controls, its own ids together
+## with ``programProtocols()`` passed to ``programNote``.
 ##
 ## **Order.** The compiler reads a program's modules and statements in
 ## order, and nothing runs at the end of a compile, so a library cannot
@@ -49,24 +58,58 @@
 ## A second note is never written: two writers that disagree stop the
 ## compile instead.
 ##
-## **One answerer.** Every library that writes the note answers from the
-## program's main code, never from its own start-up code (the code that
-## runs when its module is initialised): a command-line library's answer is
-## the program's own parser, and a test framework runs its registered tests
-## only when the library that owns the program's arguments asks for them,
-## or itself after the program's main code. So an owner that finds the note
-## already written answers the same ids in its place, and the program has
-## one answerer whichever library wrote the note.
+## **Combining entry points.** Every library that puts an entry point in
+## the program declares it with ``addProgramEntry``, saying whether it can
+## be combined with other entry points in one executable. Most can: an
+## entry-point library's entries and a command-line library's ``main``
+## share one program, and the libraries answer from the program's main
+## code, where the owner dispatches. An entry that cannot be combined (a
+## test framework that owns a test-only program's arguments and answers
+## from its own start-up code, a fuzzing target that replaces the
+## program's ``main``) must be the program's only entry point:
+##
+## * two combinable declarations of one name are one entry, whichever
+##   libraries made them;
+## * the same declaration again (the same name, ``by`` and combinability)
+##   changes nothing, so a library can declare at every statement that
+##   needs the entry, from a template or a generic instantiated many times
+##   as well; ``by`` is what makes two declarations the same library's, so
+##   a library passes the same ``by`` at each and gives the place in
+##   ``where``;
+## * any other declaration that finds an entry already declared stops the
+##   compile when either of the two cannot be combined: another name, the
+##   same name declared by another library, or the same name declared
+##   once combinable and once not.
+##
+## The check runs at every declaration, so the compile stops at the second
+## of the two, whichever order the program imports them in. The message
+## names both entries, both declaring libraries and both places, and says
+## that the entry which cannot be combined needs an executable of its own.
+## The registry decides from the declarations alone: no library checks for
+## another by name. Whether an entry can be combined is a fact of the
+## compile, not of the program, and is not written into the note.
+##
+## So a program has one answerer: libraries whose entries can be combined
+## answer from the program's main code (an owner that finds the note
+## already written answers the same ids in its place), and a library that
+## answers from its own start-up code declares an entry that cannot be
+## combined, which leaves no other library to answer.
 ##
 ## **One registry per compile, whatever the copy.** The state is kept in
 ## the compiler's ``std/macrocache`` under fixed keys, not in module
 ## variables, so two copies of this module in one program (a standard
 ## library that vendors this package, and the package itself) share it.
+## Each key ends in a version, which changes only with the meaning of what
+## it holds. Two copies of different revisions share the keys both know: a
+## copy from before ``addProgramEntry`` shares the protocols and the note
+## with a newer one, but cannot declare an entry, so the libraries that
+## import it state nothing about combining, and the check covers the
+## declarations made through copies that have it.
 ##
 ## Everything here runs at compile time only: call it from a macro or a
 ## ``static:`` block. The readers (``programProtocols``, ``programNoteOwner``,
-## ``noteWritten``) are templates, so each call reads the registry as it is
-## at that point of the compile.
+## ``noteWritten``, ``programEntries``) are templates, so each call reads
+## the registry as it is at that point of the compile.
 ##
 ## Imports: ``std/macros`` (``NimNode`` and ``error``) and
 ## ``std/macrocache`` (the shared state), both compile time only, nothing of
@@ -82,12 +125,26 @@ const
   registryState = CacheTable"exec_protocols.registry.state/1"
     ## ``owner``: [owner, module]. ``written``: [writer, where, ids...].
     ## Each key is set once: a cache table cannot change a value.
+  entryList = CacheSeq"exec_protocols.registry.entries/1"
+    ## The program's entry points (``addProgramEntry``), in the order
+    ## declared, each [name, by, place, combinable], combinable an integer
+    ## literal (1 or 0). A name declared combinable by several libraries is
+    ## kept once, with its first declaration.
 
 proc fail(message: string; where: NimNode) {.compileTime.} =
   if where.isNil:
     error("exec_protocols: " & message)
   else:
     error("exec_protocols: " & message, where)
+
+proc placeOf(where: NimNode): string {.compileTime.} =
+  ## ``where``'s position as the compiler's own messages write it: the
+  ## column counted from 1 (``lineInfo`` counts it from 0).
+  if where.isNil:
+    "(unknown position)"
+  else:
+    let info = where.lineInfoObj
+    info.filename & "(" & $info.line & ", " & $(info.column + 1) & ")"
 
 func listText(ids: openArray[string]): string =
   if ids.len == 0:
@@ -200,7 +257,10 @@ proc claimNoteOwner*(owner, module: string) {.compileTime.} =
 proc programNote*(writer: string; ids: openArray[string];
                   where: NimNode = nil): NimNode {.compileTime.} =
   ## The statement that writes the program's one note, listing ``ids``, for
-  ## a macro to return at a module's top level (``execProtocolNote``).
+  ## a macro to return at a module's top level or in a routine's body
+  ## (``execProtocolNote``: the record is placed at the C file's scope
+  ## either way, and in a routine it is in the program only when the
+  ## routine's code is generated).
   ## ``writer`` names the library that writes it, for messages; the owner
   ## writes under the name it claimed the note with. ``where`` is a node of
   ## the caller's, whose position messages name.
@@ -228,17 +288,90 @@ proc programNote*(writer: string; ids: openArray[string];
       "it at " & w.where & ", listing " & listText(w.ids) & "; a program " &
       "carries one note: " & remedy(w), where)
   result = execProtocolNote(ids, where)
-  # The position as the compiler's own messages write it: the column
-  # counted from 1 (``lineInfo`` counts it from 0).
-  let place =
-    if where.isNil: "(unknown position)"
-    else:
-      let info = where.lineInfoObj
-      info.filename & "(" & $info.line & ", " & $(info.column + 1) & ")"
-  var record = nnkBracket.newTree(newLit(writer), newLit(place))
+  var record = nnkBracket.newTree(newLit(writer), newLit(placeOf(where)))
   var listed: seq[string] = @[]
   for id in ids:
     if id notin listed:
       listed.add(id)
       record.add(newLit(id))
   registryState["written"] = record
+
+type ProgramEntry* = tuple[name, by, place: string; combinable: bool]
+  ## One declaration of ``addProgramEntry``: the entry's name, the library
+  ## and statement that declared it, where (``file(line, column)``), and
+  ## whether it can be combined with other entry points.
+
+template programEntries*(): seq[ProgramEntry] =
+  ## The entry points declared with ``addProgramEntry``, in the order
+  ## declared; a name declared combinable by several libraries once, with
+  ## its first declaration.
+  block:
+    var entries: seq[ProgramEntry] = @[]
+    for n in macrocache.items(entryList):
+      entries.add((name: n[0].strVal, by: n[1].strVal, place: n[2].strVal,
+        combinable: n[3].intVal != 0))
+    entries
+
+proc refuseCombination(decl, old: ProgramEntry; where: NimNode)
+    {.compileTime.} =
+  ## Stops the compile: ``decl`` and ``old`` cannot share an executable.
+  var why: string
+  if not decl.combinable and not old.combinable:
+    why = "neither can be combined with another entry point in one " &
+      "executable; give each an executable of its own"
+  else:
+    let (sole, other) = (if decl.combinable: (old, decl) else: (decl, old))
+    why = "'" & sole.name & "' (" & sole.by & ") cannot be combined with " &
+      "any other entry point in one executable; give it an executable of " &
+      "its own, one that does not also have the entry point '" &
+      other.name & "' declared by " & other.by
+  fail(decl.by & " declares the entry point '" & decl.name & "' at " &
+    decl.place & ", but " & old.by & " already declared the entry point '" &
+    old.name & "' at " & old.place & ": " & why, where)
+
+proc addProgramEntry*(name: string; by: string; combinable: bool;
+                      where: NimNode = nil) {.compileTime.} =
+  ## Declares the entry point ``name`` in the program, and whether it can
+  ## be combined with other entry points in one executable. ``by`` names
+  ## the library and the statement that declares it, with the module a
+  ## program imports to get it (``"mylib's entry (mylib)"``), for messages.
+  ## ``by`` is also how the registry tells one library's declarations from
+  ## another's: a library passes the same text at every declaration of an
+  ## entry, and puts what differs between them (the statement's place) in
+  ## ``where``, a node of the caller's whose position messages name. Without
+  ## ``where`` the messages give the place as ``(unknown position)``. A
+  ## name that does not match ``[a-z][a-z0-9-]*`` stops the compile.
+  ##
+  ## Declare the entry before adding its ids (``addProgramProtocol``) or
+  ## writing the note (``programNote``). The registry does not refuse a
+  ## later declaration, but a program that combines entries it cannot may
+  ## then stop first at one of the note's checks (a writer that is not the
+  ## note's owner, for one), whose message does not say which entry needs
+  ## an executable of its own.
+  ##
+  ## * A combinable entry whose name is already declared combinable is that
+  ##   entry: nothing changes.
+  ## * The same declaration again (``name``, ``by`` and ``combinable``
+  ##   equal) changes nothing.
+  ## * Otherwise, when this entry or any entry already declared cannot be
+  ##   combined, stops the compile, naming both entries, both declaring
+  ##   libraries and both places, and the entry that needs an executable of
+  ##   its own. An entry that cannot be combined is the program's only
+  ##   entry point, and only one library declares it.
+  if not isProtocolName(name):
+    fail(by & ": '" & name & "' is not an entry point name " &
+      "([a-z][a-z0-9-]*, such as main or tests)", where)
+  let decl: ProgramEntry = (name: name, by: by, place: placeOf(where),
+    combinable: combinable)
+  let entries = programEntries()
+  for e in entries:
+    if e.name == name and e.by == by and e.combinable == combinable:
+      return
+  for e in entries:
+    if not (e.combinable and combinable):
+      refuseCombination(decl, e, where)
+  for e in entries:
+    if e.name == name:
+      return
+  entryList.add(nnkBracket.newTree(newLit(name), newLit(by),
+    newLit(decl.place), newLit(ord(combinable))))

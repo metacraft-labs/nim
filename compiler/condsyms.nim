@@ -178,8 +178,3 @@ proc initDefines*(symbols: StringTableRef) =
 
   defineSymbol("nimHasImplicitRangeConversion")
 
-
-  # The C backend calls a `nimMainModuleCodeReturned` compilerproc, when the
-  # program defines one, once the main module's code has returned
-  # (`cgen.finalCodegenActions`); `std/unittest`'s test-only build needs it.
-  defineSymbol("nimHasMainModuleCodeReturned")

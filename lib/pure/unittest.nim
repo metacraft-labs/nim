@@ -141,120 +141,20 @@
 ##
 ## `--catalog FILE` and `--run` are untouched, since neither writes a document
 ## to standard output; under `--run`, standard output belongs to the test.
-## Nothing is claimed when the first argument is `--exec-protocol=<id>` or
-## nim-entrypoints' `--entrypoint=<name>`: the answer then goes to a file
-## (`test/1`), or is nim-entrypoints' to print. Nothing is claimed in a
-## test-only build either (see "Deferred tests"): its module code runs
-## first, its suites' code runs again to list their tests, and its standard
-## output carries no promise.
 ##
-## Deferred tests
-## --------------
+## A command line for a protocol or an entry selector
+## ---------------------------------------------------
 ##
-## A program built with `-d:entrypoint=tests` is a *test-only* build: it
-## holds the program's tests and nothing else (the define comes from
-## nim-entrypoints, https://github.com/metacraft-labs/nim-entrypoints, and
-## no other define is needed). The mode is decided when the program is
-## compiled, never from its arguments, and only on a backend with an
-## argument vector (not the JavaScript backend or NimScript). Every other
-## build, `-d:entrypoint=main,tests` included, is *classic*: tests run where
-## they are declared and nothing below applies.
-##
-## In a test-only build no test runs where it is declared. Tests run later,
-## on request, each on its own:
-##
-## * **Module code runs once.** The module's top-level code, between the
-##   suites and tests, runs once, when the module is initialised, before any
-##   test, in every process of the program and whichever tests it then runs.
-## * **A suite's body is a procedure that runs again for each test.** A
-##   `suite` registers its body when the module is initialised, and does not
-##   run it then. The body runs once in *list mode* when the tests are
-##   listed, and once more for each of its tests that runs, with that test
-##   selected: the suite's own code runs, and of its `test`s only the
-##   selected one runs its body, with the suite's `setup` and `teardown`.
-##   Inside a suite everything behaves as in a classic build: a test a loop
-##   declares sees the loop's values, a test in a `block` reads the block's
-##   variables, and a name computed at run time is listed and selected as
-##   computed. The suite's code must declare the same tests, under the same
-##   names, every time it runs; a test it no longer declares when it runs
-##   again fails, saying so.
-## * **Suite-level code runs once per requested test**, plus once for the
-##   listing, which every process does first (it needs the names to check
-##   its arguments). Code that must run once belongs at module level.
-## * **A suite's variables belong to its body's procedure.** Each run of
-##   the body declares them afresh and destroys them when it ends, as a
-##   classic build destroys them when the suite ends, so nothing one run
-##   assigns is seen by the next. A procedure in the suite that cannot
-##   capture (`{.nimcall.}`, `{.cdecl.}`, a thread's procedure) cannot use
-##   them: a test-only build of one that does stops with an illegal
-##   capture. Declare what it uses at module level, or pass it as a
-##   parameter.
-## * **A test is identified** by its qualified name (see "Names") and, when
-##   one run of its suite's body declares several tests with that name, by
-##   their order. A suite inside a suite is part of the outer suite's body:
-##   it runs with it, and its name adds a part to its tests' qualified names.
-## * **List mode** runs the suites' own code, nested suites included, and no
-##   test body, `setup` or `teardown`.
-## * **A test outside any suite** registers its body when the module is
-##   initialised, and that body runs on request, after the module's code has
-##   finished; it sees the program's variables as they are then. A loop
-##   around such a test, and a `block` around it at module level, stop the
-##   compile with the remedy (declare it in a suite): every test the loop
-##   declares would see the loop's last values, and a block's variables are
-##   destroyed when the block ends. The same holds for a `suite` and a
-##   `testGroup` outside any suite, which register too. Declaring the test
-##   in a procedure is allowed (a call keeps its parameters for the test),
-##   also when the procedure is called in a loop; a loop inside that
-##   procedure is refused. The compile cannot see an `if`, `case` or `try`
-##   at module level: a test outside a suite there must not read variables
-##   declared inside it. None of this applies in a block of tests an owner
-##   runs where they are declared (a nim-entrypoints `tests:` block): a loop
-##   there runs its tests as it goes.
-## * **A `test` inside another test's body** is part of that test: it is not
-##   listed, it runs where it is declared when that test runs, and its
-##   failure fails that test.
-## * Code after a test at module level (a JUnit formatter's `close`, say)
-##   has already run when the test runs. A test must not depend on another
-##   test having run before it in the process.
-##
-## Whichever component owns the program's arguments runs the registered
-## tests on demand:
-##
-## * nim-entrypoints, when the program imports it: its tests entry lists
-##   them with its own tests and runs each selected one on its own.
-## * Otherwise `std/unittest` itself, after the program's main code has
-##   returned (the compiler calls it then, before the program's global
-##   variables are destroyed): it answers `test/1` when the first argument is
-##   `--exec-protocol=test/1`, and reads the classic command line above
-##   otherwise, running the selected tests in listing order.
-##
-## `std/unittest` never answers from its own start-up code. An owner takes
-## the tests before it reads the program's arguments, and `std/unittest`
-## then answers nothing, so a program has one answerer wherever the owner is
-## imported, also after the last `suite` and `test`.
-##
-## **The interface an owner uses.** In a test-only build this module
-## exports `unittestRegisteredTests` (the tests, in listing order, each with
-## its name, its innermost suite's name and its qualified name; the first
-## call lists them, running each suite's body in list mode),
-## `unittestTakeTests` (the call by which an owner takes them, which returns
-## them), `unittestRunTest` (runs one, in a pass over its suite's body when
-## it is in a suite, and returns its status, its duration and its message),
-## `unittestEndTests` (after the last one an owner runs), and
-## `unittestAnswer` (`std/unittest`'s own answer over the program's
-## arguments). It also records, at compile time, under the `std/macrocache`
-## key `std.unittest.deferred-tests/1`, that the program declares such tests
-## (the entry `declared`, set where the first `suite` or `test` expands). An
-## owner reads that key at the point where it answers and only then imports
-## `std/unittest` and calls the interface, so a program without these tests
-## compiles none of it. The owner sets the entry `taken` (`[owner, place]`)
-## there: a `suite` or `test` that expands after it would never run, and
-## stops the compile, naming the owner's statement. A `suite` or `test` that
-## runs outside a suite after an owner took the tests (in a block of tests
-## the owner runs, such as a nim-entrypoints `tests:` block) runs where it
-## is declared, under the owner's control. The owner declares
-## `unittestRunsWhereDeclared` (any symbol of that name) in the code of
-## such a block, so a loop or a `block` there is not refused.
+## When the first argument is `--exec-protocol=<id>` (the invocation form of
+## the Executable Protocol Note) or `--entrypoint[=<name>]` (also
+## `--entrypoint <name>`, nim-entrypoints' entry selector), the command line
+## is not the one above: none of the flags above is read, positional
+## arguments are not test filters, `NIMTEST_RESULT_FILE` is not read, and
+## standard output is not claimed. In a test-only build (below) the tests
+## entry reads it. In every other build no test runs and no answer file is
+## written, which a runner reads as no answer, never as a pass; a program
+## built with nim-entrypoints hands its tests the filters nim-entrypoints
+## gives them (see "Programs built with nim-entrypoints").
 ##
 ## The `test/1` protocol
 ## ---------------------
@@ -268,11 +168,25 @@
 ##   prog --exec-protocol=test/1 --out=PATH [--run-id=ID] [--slot=N] [--list | --run-exact=TEST...]
 ##   ```
 ##
-## `std/unittest` answers it as below when no other component owns the
-## program's arguments (see "Deferred tests"); nim-entrypoints answers it in
-## a program that imports it. In a classic build `--exec-protocol=test/1` is
-## a test filter that matches no test, and no answer file is written, which
-## a runner reads as no answer.
+## A program is test-only when it is compiled with `-d:entrypoint=tests`, the
+## build that holds a program's tests and nothing else (the name comes from
+## nim-entrypoints, https://github.com/metacraft-labs/nim-entrypoints). The
+## mode is decided when the program is compiled, never from its arguments:
+##
+## * **Test-only** (`-d:entrypoint=tests` exactly, on a backend with an
+##   argument vector, that is not the JavaScript backend or NimScript, and
+##   not under `-d:testutils_test_build`). The program is a test program and
+##   nothing else: `std/unittest` owns its arguments, answers `test/1`, and
+##   runs each test where the program declares it, as a classic build does,
+##   skipping the tests a `test/1` invocation does not select. Module code
+##   and a suite's own code run once, where they stand. Without
+##   `--exec-protocol=` as the first argument the arguments are the classic
+##   command line above, for a person. `std/unittest` then declares the
+##   constant `unittestTestOnly`, so a library that wraps `suite` and `test`
+##   can tell this build apart (`declared(unittestTestOnly)`).
+## * **Classic** (every other build, `-d:entrypoint=main,tests` included). No
+##   note and no protocol: the arguments are the classic command line, and
+##   nothing of the tests entry is compiled.
 ##
 ## The arguments after `--exec-protocol=test/1` come in any order:
 ##
@@ -290,41 +204,47 @@
 ##                      (or `EXEC_PROTOCOL_SLOT`)
 ## ==================== =========================================================
 ##
-## Every argument is checked before any test runs, each `TEST` included:
-## anything else (no `--out`, another argument, `--list` with
-## `--run-exact`, a run id or slot that is not one, a `TEST` that names no
-## test or several) exits with 64, runs no test and writes no answer, and so
-## does another `--exec-protocol=<id>` that the note does not list. The
-## argument wins over the environment variable, which is then not read; both
-## variables are removed from the environment before any test runs, so a
-## program a test starts does not inherit them, and a test reads the values
-## with `unittestRunId` and `unittestSlot`. Standard output and standard
-## error belong to the tests: nothing is redirected, and
-## `NIMTEST_RESULT_FILE` is not read.
+## Anything else (no `--out`, another argument, `--list` with `--run-exact`, a
+## run id or slot that is not one) exits with 64 before any test runs, and so
+## does another `--exec-protocol=<id>`: the program answers `test/1` alone. A
+## test-only program has no entry selector, so `--entrypoint[=<name>]` as the
+## first argument exits with 64 too. The arguments are read when the
+## program's first `suite` or `test` runs, so module code ahead of it has run
+## by then. The argument wins over the environment variable, which is then
+## not read; both variables are removed from the environment, so a program a
+## test starts does not inherit them, and a test reads the values with
+## `unittestRunId` and `unittestSlot`. Standard output and standard error
+## belong to the tests: nothing is redirected, and `NIMTEST_RESULT_FILE` is
+## not read.
 ##
 ## **Names.** Every test has three spellings, all of them in the listing: its
-## qualified name `<package>::<module>::<suite>::<name>` (no suite part outside
-## a suite), its short name `<name>`, and its id `#<n>`, its place in the
-## listing (`#1` first). The package is the Nimble package that holds the
-## module that declares the test: the nearest directory above the module's
-## file that holds a `.nimble` file, else one that holds a reprobuild
-## `repro.nim` (`package <name>:`), else the program's own name. The module is
-## the file's path below that directory, without `.nim` and without the
-## package's `srcDir`, `/` between directories. Both are taken when the module
-## is compiled; the suite and the name are the strings the program passes to
-## `suite` and `test`, with one suite part for each enclosing suite,
-## outermost first. Two tests may have the same short name, or even the
+## qualified name `<package>::<module>::<suite>::<name>` (one suite part for
+## each enclosing suite, outermost first; none outside a suite), its short
+## name `<name>`, and its id `#<n>`, its place in the listing (`#1` first).
+## The package is the Nimble package that holds the module that declares the
+## test: the nearest directory above the module's file that holds a
+## `.nimble` file, else one that holds a reprobuild `repro.nim`
+## (`package <name>:`), else the program's own name. The module is the file's
+## path below that directory, without `.nim` and without the package's
+## `srcDir`, `/` between directories. Both are taken when the module is
+## compiled; the suites and the name are the strings the program passes to
+## `suite` and `test`. Two tests may have the same short name, or even the
 ## same qualified name. `--run-exact=TEST` reads `TEST` as an id when it is
 ## `#` and digits, else as a qualified name when it holds `::`, else as a
-## short name, and it must name exactly one test (exit 64 otherwise, naming
-## each candidate's qualified name and id on standard error). A test inside
-## another test's body is not listed and has no id.
+## short name, and it must name exactly one test.
 ##
-## **Running.** The listing is the order the suites and the tests outside
-## a suite registered, a suite's tests in the order its body declares them.
-## A batch of `--run-exact` runs its tests in the order given, each once
-## however often it is named, each in a pass of its own over its suite's
-## body, and the results are listed in the order the tests ran.
+## **Running.** A test runs where the program declares it, so a batch of
+## `--run-exact` runs its tests in the order the program declares them, each
+## once however often it is named, and the results are listed in the order
+## the tests ran. A test that is not selected is skipped where it is
+## declared, with its `setup` and `teardown`, and is not reported; `--list`
+## selects none, so it runs the program's code with every test skipped. The
+## program's tests are known only once its code has run, so a name that turns
+## out to name no test, or several, is refused (exit 64, naming each
+## candidate's qualified name and id on standard error, no answer) when the
+## program ends: a test another name selected may have run by then. A test
+## declared inside another test's body is part of that test: it is not
+## listed, has no id, and its failure fails the enclosing test.
 ##
 ## **Answers.** `--list` writes
 ## `{"schema":"test-list/1","tests":[{"name":..,"qualified":..,"id":"#1"},...]}`
@@ -332,39 +252,44 @@
 ## `{"schema":"test-result/1","tests":[{"name":..,"qualified":..,"id":..,
 ## "status":"pass","durationMs":3},...]}`, `status` being `pass`, `fail` or
 ## `skip` and `message` the failure (the checkpoints and the exception) or the
-## reason for a skip, after its last test, and then ends the process itself,
-## with exit code 1 when a test failed, else 0, so the code and the document
-## agree; exit procedures do not run then, and none can change the code. A
-## test that ends the process (`quit`, `abortOnError`) is written as `fail`,
-## from an exit procedure registered when the run starts, and the exit code
-## is 1. A test name with an empty part, a line break or a NUL cannot be
-## listed or reported: the program exits with 70 and writes nothing. An
-## answer file that cannot be written is named on standard error, with exit
-## code 70.
+## reason for a skip, and then ends the process itself, with exit code 1 when
+## a test failed, else 0, so the code and the document agree. The document is
+## written when the program ends, from an exit procedure registered when the
+## arguments are read, and the process then ends at once. Exit procedures run
+## in the reverse order of their registration, so those registered later (by
+## the test module's own code, say) run before the document is written, and
+## those registered earlier do not run; none of them can change the exit
+## code. A test that ends the process (`quit`, `abortOnError`) is written as
+## `fail` and the exit code is 1. A test name with an empty part, a line break
+## or a NUL cannot be listed or reported: the program exits with 70 and writes
+## nothing. An answer file that cannot be written is named on standard error,
+## with exit code 70.
 ##
-## **The note.** The note is written into the program when `std/unittest` is
-## compiled in a test-only build, through the copy of nim-exec-protocols
-## under the distribution's `dist/nim-exec-protocols`, whose registry a
-## program shares with every other library that answers protocols on its
-## first argument: it is written, listing `test/1`, only when no library has
-## claimed the note (nim-entrypoints claims it when it is imported). When
-## nim-entrypoints is imported later, it finds the note written and, since
-## it answers the same id, writes nothing more. A classic build writes no
-## note.
+## **The note, and one entry point.** Where the program's first `suite` or
+## `test` expands, `std/unittest` declares the program's tests entry and
+## writes the program's Executable Protocol Note, listing `test/1`, through
+## the copy of nim-exec-protocols under the distribution's
+## `dist/nim-exec-protocols`. A module that imports `std/unittest` only for
+## `check` or `expect` declares nothing. The tests entry states that it
+## cannot be combined with any other entry point in one executable, and
+## nim-exec-protocols' registry, which every library that puts an entry
+## point in the program shares, stops the compile when another is declared:
+## nim-entrypoints' entries, or the program's own command line as a
+## command-line library declares it. The compile stops at whichever of the
+## two declarations comes second, and the message names both. Keep such
+## tests in a test program of their own, or build a nim-entrypoints program
+## with `main` and `tests` (`-d:entrypoint=main,tests`), where `std/unittest`
+## is classic.
 ##
 ## Programs built with nim-entrypoints
 ## -----------------------------------
 ##
-## In a test-only build nim-entrypoints takes the registered tests (see
-## "Deferred tests"). In every build, a test that runs where it is declared
-## in a program with nim-entrypoints (its `entryArgs` and `parseSelector` are
-## visible where `suite` and `test` expand, or it claimed the program's note)
-## reads no argument and takes as filters what nim-entrypoints hands a test
-## framework (`frameworkArgs()`, when the tests entry was selected), and
-## nothing otherwise; `std/unittest` then writes no note, answers nothing
-## and leaves standard output alone. The same holds for reprobuild's
-## `ct_test_unittest_parallel` (`queueProtocolExitHook` and `entryRunWanted`
-## visible), which wraps this module and reads the command line itself.
+## In a classic build of a program that uses nim-entrypoints (its `entryArgs`
+## and `parseSelector` are visible where `suite` and `test` expand),
+## nim-entrypoints owns the arguments: `std/unittest` reads no argument and
+## leaves standard output alone, and its tests take as filters what
+## nim-entrypoints hands a test framework (`frameworkArgs()`, when the tests
+## entry was selected), and nothing otherwise.
 ##
 ## Backends
 ## --------
@@ -445,7 +370,7 @@ import std/exitprocs
 when defined(nimPreviewSlimSystem):
   import std/[assertions, syncio]
 
-import std/[macros, strutils, streams, times, sets, sequtils, monotimes]
+import std/[macros, strutils, streams, times, sets, sequtils]
 import std/compilesettings
 
 when declared(stdout):
@@ -494,28 +419,11 @@ type
     pmListJson,
     pmRun,
     pmCatalog,
-    pmError
-
-  EntryOwner = enum
-    ## Who owns the program's arguments, for the `suite` or `test` being
-    ## expanded; see "Programs built with nim-entrypoints" in the module
-    ## documentation.
-    eoUnittest,    ## this module
-    eoEntrypoints, ## nim-entrypoints, which answers `test/1` and hands this
-                   ## module the test framework's filters
-    eoWrapper      ## a wrapper of this module that reads the command line
-                   ## itself (reprobuild's `ct_test_unittest_parallel`)
-
-  TestProtocolOutcome = object
-    ## A test's line in a `test-result/1` document. Kept apart from the
-    ## protocol state of the classic flag protocol (`ProtocolMode`):
-    ## `parseProtocolArgs` is reached from every test body through `fail`, so
-    ## anything it reads is part of every `bodyHash`, and `test/1` is
-    ## answered without changing those hashes.
-    index: int          ## the test's place in the listing
-    status: string      ## `pass`, `fail` or `skip`
-    durationMs: int64
-    message: string
+    pmError,
+    pmNotAddressed
+      ## The first argument is `--exec-protocol=<id>` or
+      ## `--entrypoint[=<name>]`: the command line is not the classic one,
+      ## and no test runs from it (`firstArgumentIsForAnother`).
 
   OutputFormatter* = ref object of RootObj
 
@@ -1227,10 +1135,11 @@ proc protocolClaimsStdout(): bool =
 # The build's mode, decided when the program is compiled
 # ---------------------------------------------------------------------------
 #
-# See "Deferred tests" in the module documentation. Only a test-only
-# build imports the vendored nim-exec-protocols modules, so every other
-# program compiles exactly what it compiled before, and needs nothing from the
-# distribution's `dist/` directory.
+# See "The `test/1` protocol" in the module documentation. Only a test-only
+# build imports the module that defines the program's tests entry, and with
+# it the vendored nim-exec-protocols modules, so every other program compiles
+# what it compiled before, and needs nothing from the distribution's `dist/`
+# directory.
 
 const unittestEntrypointDefine {.strdefine: "entrypoint".} = ""
   ## nim-entrypoints' `-d:entrypoint=<name>[,<name>...]`: the entries the
@@ -1249,158 +1158,28 @@ proc unittestIsTestsOnly(define: string): bool {.compileTime.} =
 const unittestTestOnlyBuild = unittestIsTestsOnly(unittestEntrypointDefine) and
     not defined(testutils_test_build) and not defined(js) and
     not defined(nimscript)
-  ## A test-only build that can answer `test/1`. Not under
+  ## A test-only build, which answers `test/1`. Not under
   ## `-d:testutils_test_build`: nim-testutils' runner drives such a binary
   ## through the classic command line. Not on the JavaScript backend or in
   ## NimScript, which have no argument vector to answer on (see "Backends").
 
-when unittestTestOnlyBuild and not defined(nimHasMainModuleCodeReturned):
-  # Without the call after the main module's code, registered tests would
-  # never run when no owner takes them, and the program would end as if it
-  # had none.
-  {.error: "std/unittest: a test-only build (-d:entrypoint=tests) needs a " &
-    "compiler that calls nimMainModuleCodeReturned after the main module's " &
-    "code (the compiler of this standard library's distribution)".}
-
 when unittestTestOnlyBuild:
-  # The vendored copy (dist/nim-exec-protocols/VENDORED.md), by its path
-  # relative to this file, so it is found wherever the distribution is.
-  import "../../dist/nim-exec-protocols/src/exec_protocols/ids"
-  import "../../dist/nim-exec-protocols/src/exec_protocols/registry"
+  # The tests entry: the only place that names the module.
+  import std/private/unittestentry
 
-  const unittestNoteWriter = "std/unittest"
-    ## How this module names itself in the registry's messages.
+  const unittestTestOnly* = true
+    ## Declared only in a test-only build (`-d:entrypoint=tests`), where this
+    ## module defines the program's tests entry and answers `test/1`; a
+    ## library that wraps `suite` and `test` tells the two kinds of build
+    ## apart with `declared(unittestTestOnly)`. See "The `test/1` protocol".
 
-  macro unittestWriteNote(at: untyped): untyped =
-    ## Writes the program's Executable Protocol Note, listing `test/1`, when
-    ## no library has claimed it (nim-entrypoints claims it when it is
-    ## imported), and defines `unittestNoteIds`, the ids the note lists
-    ## (none when another library writes the note). `at` places the
-    ## registry's messages in this module.
-    var listed: seq[string] = @[]
-    result = newStmtList()
-    if programNoteOwner() == "":
-      addProgramProtocol(testProtocol, unittestNoteWriter, at)
-      listed = programProtocols()
-      # An owner imported after this (nim-entrypoints) finds the note
-      # written and writes nothing more, since it answers the same ids; it
-      # also takes the registered tests, so `std/unittest` then answers
-      # nothing (see "Deferred tests").
-      result.add programNote(unittestNoteWriter, listed, at)
-    result.add newConstStmt(ident"unittestNoteIds", newLit(listed))
-
-  unittestWriteNote(here)
-
-  from std/staticos import nil
-
-  proc unittestFirstQuoted(line: string): string {.compileTime.} =
-    ## The text of the first `"..."` in `line`, or "".
-    let start = line.find('"')
-    if start >= 0:
-      let stop = line.find('"', start + 1)
-      if stop > start:
-        return line[start + 1 ..< stop]
-
-  type UnittestPackage = object
-    name, root, srcDir: string
-
-  proc unittestPackageAt(dir: string): UnittestPackage {.compileTime.} =
-    ## The package whose root is `dir`, or an empty name: a `.nimble` file
-    ## there (the first by name; its `srcDir`), else a reprobuild
-    ## `repro.nim` with a `package <name>:` line. The same rule as
-    ## nim-entrypoints' `testQualifier`, so a test has one qualified name
-    ## whichever of the two lists it.
-    var nimbles: seq[string] = @[]
-    for entry in staticos.staticWalkDir(dir):
-      if entry.kind in {staticos.pcFile, staticos.pcLinkToFile} and
-          entry.path.endsWith(".nimble"):
-        nimbles.add entry.path
-    if nimbles.len > 0:
-      var first = nimbles[0]
-      for n in nimbles:
-        if n < first:
-          first = n
-      let base = first.extractFilename
-      result = UnittestPackage(name: base[0 ..< base.len - ".nimble".len],
-        root: dir)
-      for line in staticRead(first).splitLines():
-        let code = line.strip()
-        if code.startsWith("srcDir") and '=' in code:
-          result.srcDir = unittestFirstQuoted(code).strip(chars = {'/', '.'})
-      return
-    let repro = dir / "repro.nim"
-    if staticos.staticFileExists(repro):
-      for line in staticRead(repro).splitLines():
-        let code = line.strip()
-        if code.startsWith("package ") and code.endsWith(":"):
-          let name = code["package ".len ..< code.len - 1].strip()
-          if name.len > 0:
-            return UnittestPackage(name: name, root: dir)
-
-  var unittestQualifierCache {.compileTime.}: seq[
-    tuple[file, qualifier: string]]
-
-  proc unittestQualifier(file: string): string {.compileTime.} =
-    ## `<package>::<module>` for a test declared in the source file `file`
-    ## (an absolute path): see "Names" under "The `test/1` protocol".
-    for cached in unittestQualifierCache:
-      if cached.file == file:
-        return cached.qualifier
-    var pkg: UnittestPackage
-    var dir = file.parentDir
-    while dir.len > 0:
-      pkg = unittestPackageAt(dir)
-      if pkg.name.len > 0:
-        break
-      let parent = dir.parentDir
-      if parent == dir or parent.len == 0:
-        break
-      dir = parent
-    var module = file.replace('\\', '/')
-    if module.endsWith(".nim"):
-      module.setLen(module.len - ".nim".len)
-    if pkg.name.len == 0:
-      # No package holds the module: the program's own name, and the
-      # module's path below the program's directory.
-      pkg = UnittestPackage(
-        name: querySetting(SingleValueSetting.projectName),
-        root: querySetting(SingleValueSetting.projectPath))
-    let root = pkg.root.replace('\\', '/') & "/"
-    if module.startsWith(root):
-      module = module[root.len .. ^1]
-      if pkg.srcDir.len > 0 and module.startsWith(pkg.srcDir & "/"):
-        module = module[pkg.srcDir.len + 1 .. ^1]
-    else:
-      module = module.extractFilename
-    result = pkg.name & "::" & module
-    unittestQualifierCache.add((file, result))
+  template declareTestsEntry(at: untyped) =
+    ## Declares the program's tests entry where a `suite` or `test` expands
+    ## (and, the first time, writes the program's note there).
+    unittestEntryDeclare(at)
 else:
-  const unittestNoteIds: seq[string] = @[]
-
-macro protocolEntryOwner(entrypointsVisible, wrapperVisible: static bool):
-    untyped =
-  ## Who owns the program's arguments for the `suite` or `test` expanding
-  ## here: nim-entrypoints when its `entryArgs` and `parseSelector` are
-  ## visible there, reprobuild's `ct_test_unittest_parallel` when its
-  ## `queueProtocolExitHook` and `entryRunWanted` are; in a test-only build
-  ## also whoever claimed the program's note. The two flags are `declared`
-  ## checks the dirty `suite` and `test` templates make in the user's module.
-  ##
-  ## In a test-only build this decides only for a test that runs where it
-  ## is declared (inside another test, or after an owner took the
-  ## registered tests, as in a nim-entrypoints `tests:` block); a test
-  ## declared before that is registered whoever owns the arguments.
-  var owner = if entrypointsVisible: "nim-entrypoints"
-              elif wrapperVisible: "ct_test_unittest_parallel"
-              else: ""
-  when unittestTestOnlyBuild:
-    let claimed = programNoteOwner()
-    if owner.len == 0 and claimed.len > 0:
-      owner = claimed
-  result =
-    if owner.len == 0: bindSym"eoUnittest"
-    elif owner == "nim-entrypoints": bindSym"eoEntrypoints"
-    else: bindSym"eoWrapper"
+  template declareTestsEntry(at: untyped) =
+    discard
 
 proc initProtocolStdout() =
   ## Claim standard output for the document before the importing module's body
@@ -1416,15 +1195,8 @@ proc initProtocolStdout() =
     # argument vector and no file descriptors.
     discard
   else:
-    when unittestTestOnlyBuild:
-      # A test-only build reads no argument at start-up: its tests run
-      # after the program's main code, through whichever component owns the
-      # arguments then, so a `--list` may well be another's (nim-entrypoints'
-      # tests entry prints its own listing), and nothing claims the output.
-      discard
-    else:
-      if protocolClaimsStdout():
-        protocolRedirectStdout()
+    if protocolClaimsStdout():
+      protocolRedirectStdout()
 
 initProtocolStdout()
 
@@ -1439,6 +1211,13 @@ proc parseProtocolArgs() {.gcsafe.} =
   protocolMode = pmDefault
 
   when declared(paramCount):
+    if firstArgumentIsForAnother():
+      # The command line is a protocol's or an entry selector's: none of the
+      # flags below is read, and `NIMTEST_RESULT_FILE` is not either. In a
+      # test-only build the tests entry reads it; in any other build no test
+      # runs, and no answer is written, which a caller reads as no answer.
+      protocolMode = pmNotAddressed
+      return
     var positionalFilters: seq[string] = @[]
     var i = 1
     while i <= paramCount():
@@ -1499,7 +1278,7 @@ proc ensureProtocolExitProc() =
   ## unless `-d:nodejs` is set — which throws `ReferenceError: window is not
   ## defined` under a plain `node`, before a single test has run. Gating on the
   ## mode keeps the default path exactly as it was.
-  if protocolMode == pmDefault:
+  if protocolMode in {pmDefault, pmNotAddressed}:
     return
   if not protocolExitProcAdded:
     protocolExitProcAdded = true
@@ -1606,456 +1385,127 @@ proc shouldRunProtocolTest(currentSuiteName, testName: string): bool =
     result = protocolFullName(currentSuiteName, testName) == protocolRunName
     if result:
       protocolRanSelected = true
-  of pmList, pmListJson, pmCatalog, pmError:
+  of pmList, pmListJson, pmCatalog, pmError, pmNotAddressed:
     result = false
   of pmDefault:
     result = shouldRun(currentSuiteName, testName)
 
 # ---------------------------------------------------------------------------
-# Deferred tests, and the program's arguments under another owner
+# The tests entry of a test-only build, and the arguments under nim-entrypoints
 # ---------------------------------------------------------------------------
 #
-# See "Deferred tests" and "The `test/1` protocol" in the module
-# documentation. None of it is reached from a test body: it runs from the
-# `suite` and `test` expansions, from the procedures an owner calls and
-# after the program's main code, so it leaves every `bodyHash` as it was.
+# See "The `test/1` protocol" in the module documentation. In a test-only
+# build `std/private/unittestentry` reads the arguments, selects the tests
+# and writes the answer; the procedures below hand it what it needs, and in
+# every other build they do nothing. None of it is reached from a test body:
+# it runs from the `suite` and `test` expansions and from an exit procedure,
+# so it leaves every `bodyHash` as it was.
 
-const
-  testProtocolId = "test/1"
-    ## The protocol's id (nim-exec-protocols' `testProtocol`).
-  testProtocolUsageExit = 64
-    ## `EX_USAGE` (sysexits.h): arguments the protocol does not define.
-  testProtocolSoftwareExit = 70
-    ## `EX_SOFTWARE`: no answer could be produced.
-  testProtocolRunIdEnv = "EXEC_PROTOCOL_RUN_ID"
-  testProtocolSlotEnv = "EXEC_PROTOCOL_SLOT"
-
-when unittestTestOnlyBuild:
-  # The vendored copy spells them too; they must not drift apart.
-  static:
-    doAssert testProtocolId == testProtocol
-    doAssert testProtocolUsageExit == exitUsage
-    doAssert testProtocolSoftwareExit == exitSoftware
-
-# Thread-local, as the rest of this module's state: a `test/1` answer is
-# also written from an exit procedure (a test that ends the process), and
-# by then the program's ordinary globals may have been destroyed, while the
-# main thread's thread-local variables are still there.
 var
-  testProtocolRunId {.threadvar.}: string
-  testProtocolSlotGiven {.threadvar.}: bool
-  testProtocolSlot {.threadvar.}: int
-  entryArgumentsTaken {.threadvar.}: bool
-    ## Another owner's arguments were taken (`enterEntry`).
+  entrypointsArgumentsTaken {.threadvar.}: bool
+    ## nim-entrypoints' arguments were taken (`enterArguments`).
 
 proc unittestRunId*(): string =
-  ## The run id a runner gave a `test/1` run that `std/unittest` answered
-  ## itself (`--run-id=<id>`, else `EXEC_PROTOCOL_RUN_ID`), or "" when it
-  ## gave none or the program was not run through the protocol. See "The
-  ## `test/1` protocol".
-  testProtocolRunId
+  ## The run id a runner gave a `test/1` run (`--run-id=<id>`, else
+  ## `EXEC_PROTOCOL_RUN_ID`), or "" when it gave none or the program was not
+  ## run through the protocol. See "The `test/1` protocol".
+  when unittestTestOnlyBuild: unittestEntryRunId() else: ""
 
 proc unittestSlot*(): int =
-  ## The slot a runner gave a `test/1` run that `std/unittest` answered
-  ## itself (`--slot=<n>`, else `EXEC_PROTOCOL_SLOT`), or -1 when it gave
-  ## none or the program was not run through the protocol.
-  if testProtocolSlotGiven: testProtocolSlot else: -1
+  ## The slot a runner gave a `test/1` run (`--slot=<n>`, else
+  ## `EXEC_PROTOCOL_SLOT`), or -1 when it gave none or the program was not
+  ## run through the protocol.
+  when unittestTestOnlyBuild: unittestEntrySlot() else: -1
 
-when declared(stderr):
-  when defined(windows):
-    proc unittestExitNow(code: cint) {.importc: "_exit",
-      header: "<stdlib.h>", noreturn.}
-  else:
-    proc unittestExitNow(code: cint) {.importc: "_exit",
-      header: "<unistd.h>", noreturn.}
-
-  proc testProtocolEnd(code: int) {.noreturn.} =
-    ## Ends the process with `code` at once, after flushing standard output
-    ## and standard error: after a `test/1` answer was written (the exit
-    ## code is the document's), from the exit procedure of a test that ended
-    ## the process (the C runtime's `atexit` has taken the program result by
-    ## then, so neither `setProgramResult` nor `quit` could set it), and for
-    ## a refusal. Exit procedures that have not run yet do not run.
-    flushFile(stdout)
-    flushFile(stderr)
-    protocolFlushStdout()
-    unittestExitNow(cint(code))
-
-  proc testProtocolRefuse(code: int; message: string) {.noreturn.} =
-    ## Names the problem on standard error and ends the process with `code`;
-    ## no answer is written.
-    stderr.writeLine("unittest: " & message)
-    testProtocolEnd(code)
-
-proc isTestProtocolIdForm(test: string): bool =
-  ## Whether `--run-exact=<test>` reads `test` as an id: `#` and digits.
-  if test.len < 2 or test[0] != '#':
-    return false
-  for i in 1 ..< test.len:
-    if test[i] notin {'0'..'9'}:
-      return false
-  true
-
-proc isDecimalText(s: string): bool =
-  if s.len == 0:
-    return false
-  for c in s:
-    if c notin {'0'..'9'}:
-      return false
-  true
-
-proc testProtocolNameIsValid(name, qualified: string): bool =
-  ## `test/1`: no part of the qualified name is empty, and none holds a
-  ## line break or a NUL.
-  if name.len == 0:
-    return false
-  for c in qualified:
-    if c in {'\r', '\n', '\0'}:
-      return false
-  for part in qualified.split("::"):
-    if part.len == 0:
-      return false
-  true
-
-proc testProtocolFailureMessage(extra: string): string =
-  ## A failed test's `message`: its checkpoints, the exception that ended
-  ## it, and `extra`, one per line.
+proc testFailureMessage(): string {.gcsafe.} =
+  ## A failed test's `test/1` message: its checkpoints and the exception
+  ## that ended it, one per line.
   var lines = protocolFailureCheckpoints
   if protocolException.len > 0:
     lines.add protocolException
-  if extra.len > 0:
-    lines.add extra
   lines.join("\n")
 
-proc enterEntry(owner: EntryOwner; frameworkFilters: openArray[string]) =
-  ## Called by every `suite` and `test` expansion that runs its tests where
-  ## they are declared, ahead of anything else, with the owner of the
-  ## program's arguments (`protocolEntryOwner`). Under nim-entrypoints this
-  ## module reads no argument: the first expansion drops what a classic
-  ## parse may already have taken (only a `check` at module level, ahead of
-  ## the first `suite` or `test`, can have caused one) and takes
-  ## `frameworkFilters`, the filters nim-entrypoints hands a test framework,
-  ## as its test filters.
-  if owner != eoEntrypoints or entryArgumentsTaken:
-    return
-  entryArgumentsTaken = true
-  protocolInitialized = true
-  protocolMode = pmDefault
-  testsFilters.clear()
-  protocolResultFile = ""
-  if not disabledParamFiltering:
-    for filter in frameworkFilters:
-      testsFilters.incl filter
+template entrypointsOwnArguments(visible: bool): bool =
+  ## Whether nim-entrypoints owns the program's arguments, for the `suite`
+  ## or `test` expanding here: its `entryArgs` and `parseSelector` are
+  ## `visible` there (a `declared` check the dirty templates make in the
+  ## user's module). Never in a test-only build, whose arguments are the
+  ## tests entry's.
+  visible and not unittestTestOnlyBuild
 
-type
-  UnittestAction = enum
-    ## What a `suite` or `test` does when its expansion runs (see "Deferred
-    ## tests"). Every build has the type; only a test-only build answers
-    ## anything but `uaClassic`.
-    uaClassic
-      ## Runs where it is declared, as in a classic build: inside a running
-      ## test's body, in a block of tests an owner runs, and in every build
-      ## that is not test-only.
-    uaRegister
-      ## Registers: a `suite`'s body as a procedure, a `test` outside a
-      ## suite as a callable. The module is being initialised.
-    uaPass
-      ## Part of a pass over a registered suite's body: a `test` is listed,
-      ## or runs when it is the one selected; a nested `suite` runs its
-      ## body as part of the pass.
-
-when unittestTestOnlyBuild:
-  import std/macrocache
-
-  type
-    RegisteredTest* = object
-      ## A test `suite` and `test` registered in a test-only build, as an
-      ## owner of the program's arguments lists it (see "Deferred tests").
-      name*: string
-        ## The test's own (short) name, as the program passed it to `test`.
-      suiteName*: string
-        ## The innermost enclosing `suite`'s name; "" outside a suite.
-      qualified*: string
-        ## `<package>::<module>::<suite>::<name>` (one suite part for each
-        ## enclosing suite, outermost first; none outside a suite), as
-        ## "Names" under "The `test/1` protocol" describes.
-
-    RegisteredTestOutcome* = object
-      ## What `unittestRunTest` reports of a test it ran.
-      status*: TestStatus
-      durationMs*: int64
-        ## The time from the test's `setup` to the end of its `teardown`.
-      message*: string
-        ## For a failure, its checkpoints and the exception that ended the
-        ## test, one per line; for a skip, the reason it gave; else "".
-
-    RegisteredTestBody = proc (testStatusIMPL: ptr TestStatus) {.closure.}
-      ## A test's `setup`, body and `teardown`, as `test` declares them.
-
-    RegisteredUnit = object
-      ## What registered when the program's modules were initialised, in
-      ## that order: a suite's body, or a test outside a suite.
-      suite: proc () {.closure.}
-        ## The suite's body, which a pass runs; nil for a test outside a
-        ## suite.
-      test: RegisteredTest
-      meta: TestMetadata
-      body: RegisteredTestBody
-        ## A test outside a suite: its name, its metadata and its body.
-
-    RegisteredTestEntry = object
-      ## A test of the listing.
-      test: RegisteredTest
-      meta: TestMetadata
-        ## What the classic flag protocol lists of the test.
-      unit: int
-        ## The registered unit that declares it (`registeredUnits`).
-      occurrence: int
-        ## How many tests with the same qualified name its unit's pass met
-        ## before it: with the qualified name, the test's identity in a pass.
-
-    SuitePass = enum
-      ## The pass over a registered suite's body in progress.
-      spNone
-      spList   ## lists the suite's tests and runs none of them
-      spRun    ## runs the one test `suitePassWanted` names
-
-  const deferredTestsKey = CacheTable"std.unittest.deferred-tests/1"
-    ## The compile-time record an owner reads (see "Deferred tests"). Its
-    ## entries, each set once:
-    ##
-    ## * `declared`: `[place]`, set where the program's first `suite` or
-    ##   `test` expands: the program declares deferred tests, and an owner
-    ##   imports `std/unittest` and takes them.
-    ## * `taken`: `[owner, place]`, set by an owner at the point where it
-    ##   takes the tests (nim-entrypoints' `main:`); a `suite` or `test`
-    ##   that expands after it stops the compile.
-    ##
-    ## The key's name and its entries are an interface: `/1` changes when
-    ## they or the procedures below change incompatibly.
-
-  proc unittestNoteDeclaration(at: NimNode; what: string) {.compileTime.} =
-    ## Records that the program declares deferred tests, and stops the
-    ## compile when `what` (a `suite` or a `test`, at `at`) expands after an
-    ## owner took them: the owner would never run it.
-    if deferredTestsKey.hasKey("taken"):
-      let taken = deferredTestsKey["taken"]
-      error("std/unittest: this " & what & " is declared after " &
-        taken[0].strVal & " (at " & taken[1].strVal & "), which takes the " &
-        "program's registered tests, so it would never run; declare it " &
-        "before that statement (import the module that declares it " &
-        "before it)", at)
-    if not deferredTestsKey.hasKey("declared"):
-      let info = at.lineInfoObj
-      deferredTestsKey["declared"] = nnkBracket.newTree(newLit(
-        info.filename & "(" & $info.line & ", " & $(info.column + 1) & ")"))
-
-  proc setLineInfoTree(n, at: NimNode) {.compileTime.} =
-    n.copyLineInfo(at)
-    for child in n:
-      setLineInfoTree(child, at)
-
-  proc unittestPlaceCheck(at: NimNode; what: string): NimNode {.compileTime.} =
-    ## The check, at the place of `what` (a `suite`, a `test` or a
-    ## `testGroup`, at `at`), that stops the compile where it would register
-    ## code that runs after the scope that declares it has ended: in a loop
-    ## (every registration would see the loop's last values), and in a
-    ## `block` at module level (its variables are destroyed when it ends).
-    ## Inside a suite, inside a test and in a block of tests an owner runs
-    ## where they are declared (whose code declares
-    ## `unittestRunsWhereDeclared`, as a nim-entrypoints `tests:` block
-    ## does) the declaration runs where it is, and is not checked. The scope
-    ## is told apart by the statements it allows: `continue` only in a
-    ## loop, `break` in a loop or a `block`, `return` only in a routine
-    ## (where a `block`'s variables live on in the closure that captures
-    ## them).
-    let loopMsg = "std/unittest: this " & what & " is declared in a loop " &
-      "outside a suite. In a test-only build (-d:entrypoint=tests) it " &
-      "registers code that runs after the loop has ended, so every one " &
-      "the loop declares would see the loop's last values. Put the loop " &
-      "inside a suite (a suite's body runs again for each test it runs, " &
-      "loops included), or declare the " & what & " in a procedure that " &
-      "takes the case as a parameter and call that procedure in the loop"
-    let blockMsg = "std/unittest: this " & what & " is declared in a " &
-      "block at module level, outside a suite. In a test-only build " &
-      "(-d:entrypoint=tests) it registers code that runs after the block " &
-      "has ended and its variables have been destroyed. Declare it in a " &
-      "suite, at the module's top level, or in a procedure"
-    result = parseStmt(
-      "when not declared(testSuiteName) and not declared(testStatusIMPL) " &
-      "and not declared(unittestRunsWhereDeclared):\n" &
-      "  when compiles((discard; continue)):\n" &
-      "    {.error: " & loopMsg.escape & ".}\n" &
-      "  elif compiles((discard; break)) and " &
-      "not compiles((discard; return)) and " &
-      "not declaredInScope(testGroupName):\n" &
-      "    {.error: " & blockMsg.escape & ".}\n")
-    setLineInfoTree(result, at)
-
-  macro unittestDeclaresSuite(at: untyped): untyped =
-    unittestNoteDeclaration(at, "suite")
-    result = unittestPlaceCheck(at, "suite")
-
-  macro unittestDeclaresGroup(at: untyped): untyped =
-    # Only the place: a group registers nothing of its own.
-    result = unittestPlaceCheck(at, "testGroup")
-
-  var
-    registeredUnits {.threadvar.}: seq[RegisteredUnit]
-      ## Every registered suite and test outside a suite, in the order they
-      ## registered: declaration order, module by module, as the modules
-      ## are initialised.
-    registeredTestEntries {.threadvar.}: seq[RegisteredTestEntry]
-      ## The listing, from the last list pass (`unittestListTests`).
-    registeredListed {.threadvar.}: bool
-    registeredListedUnits {.threadvar.}: int
-      ## The units the listing covers.
-    registeredTestsTaken {.threadvar.}: bool
-      ## An owner took the tests (`unittestTakeTests`); a `suite` or `test`
-      ## outside a pass runs where it is declared from then on.
-    registeredTestRunning {.threadvar.}: bool
-      ## `unittestRunTest` is running a registered test, so a `test` that
-      ## expands now is part of it.
-    registeredSuiteOpen {.threadvar.}: bool
-    registeredSuiteName {.threadvar.}: string
-      ## The suite the formatters were last told had started.
-    suitePassMode {.threadvar.}: SuitePass
-    suitePassUnit {.threadvar.}: int
-      ## The unit whose suite the pass runs.
-    suitePassPath {.threadvar.}: seq[string]
-      ## The names of the suites the pass is in, outermost first.
-    suitePassSeen {.threadvar.}: seq[tuple[qualified: string, count: int]]
-      ## How many tests of each qualified name the pass has met.
-    suitePassWanted {.threadvar.}: tuple[qualified: string, occurrence: int]
-      ## The selected test of an `spRun` pass.
-    suitePassRan {.threadvar.}: bool
-      ## The selected test ran in this pass.
-    suitePassOutcome {.threadvar.}: RegisteredTestOutcome
-
-  proc unittestAction(): UnittestAction =
-    ## What a `suite` or `test` whose expansion runs now does.
-    if runningTestStatus != nil:
-      uaClassic # inside a test's body: part of that test
-    elif suitePassMode != spNone:
-      uaPass
-    elif registeredTestsTaken:
-      uaClassic # in a block of tests the owner runs
-    else:
-      uaRegister
-
-  proc unittestNestedInRegistered(): bool =
-    ## Whether a `test` that runs where it is declared is inside a
-    ## registered test that `unittestRunTest` is running.
-    registeredTestRunning and runningTestStatus != nil
-
-  proc unittestRegisterSuite(body: proc () {.closure.}) =
-    registeredUnits.add RegisteredUnit(suite: body)
-
-  proc unittestEnterSuite(name: string): bool =
-    ## A suite's body starts. In a pass the suite's name joins the
-    ## qualification of the tests it declares; returns whether it did.
-    if suitePassMode == spNone:
-      return false
-    suitePassPath.add name
-    true
-
-  proc unittestLeaveSuite(entered: bool) =
-    if entered and suitePassPath.len > 0:
-      suitePassPath.setLen(suitePassPath.len - 1)
-
-  proc unittestQualified(qualifier: string; suites: openArray[string];
-                         testName: string): string =
-    result = qualifier
-    for suite in suites:
-      result.add "::" & suite
-    result.add "::" & testName
-
-  proc unittestRegisterTest(suiteName, testName, qualifier, file: string;
-                            line, column: int; bodyHash, group: string;
-                            threadsRequired: int; xfail: string;
-                            tags: openArray[string]; deterministic: bool;
-                            body: RegisteredTestBody) =
-    ## A test outside a suite registers its body.
-    registeredUnits.add RegisteredUnit(
-      test: RegisteredTest(name: testName, suiteName: suiteName,
-        qualified: unittestQualified(qualifier,
-          (if suiteName.len > 0: @[suiteName] else: @[]), testName)),
-      meta: TestMetadata(suiteName: suiteName, testName: testName, file: file,
-        line: line, column: column, bodyHash: bodyHash, group: group,
-        threadsRequired: threadsRequired, xfail: xfail, tags: @tags,
-        deterministic: deterministic),
-      body: body)
-
-  proc unittestStartPass(mode: SuitePass; unit: int) =
-    suitePassMode = mode
-    suitePassUnit = unit
-    suitePassPath.setLen(0)
-    suitePassSeen.setLen(0)
-    suitePassRan = false
-
-  proc unittestEndPass() =
-    suitePassMode = spNone
-    suitePassPath.setLen(0)
-    suitePassSeen.setLen(0)
-
-  proc unittestListTests() =
-    ## The list pass: lists every registered test, in the order the units
-    ## registered, running each registered suite's body once in list mode
-    ## (its own code runs; its tests, `setup` and `teardown` do not). It
-    ## runs again only when units registered after it. An exception that
-    ## escapes a suite's code ends the listing and propagates, as it ends a
-    ## classic run.
-    if registeredListed and registeredListedUnits == registeredUnits.len:
+proc enterArguments(entrypointsOwn: bool; frameworkFilters: openArray[string]) =
+  ## Called by every `suite` and `test` expansion, ahead of anything else.
+  ##
+  ## In a test-only build the first call has the tests entry read the
+  ## program's arguments (it ends the process on arguments it refuses), and
+  ## under `test/1 --list` silences the formatters: no test runs, and no
+  ## suite announces itself.
+  ##
+  ## Otherwise, under nim-entrypoints (`entrypointsOwn`) this module reads no
+  ## argument: the first expansion drops what a classic parse may already
+  ## have taken (only a failing `check` at module level, ahead of the first
+  ## `suite` or `test`, can have caused one) and takes `frameworkFilters`,
+  ## the filters nim-entrypoints hands a test framework, as its test
+  ## filters.
+  when unittestTestOnlyBuild:
+    if not entrypointsArgumentsTaken:
+      entrypointsArgumentsTaken = true
+      if unittestEntryBegin(testFailureMessage) == uemList:
+        formatters = @[OutputFormatter()]
+  else:
+    if not entrypointsOwn or entrypointsArgumentsTaken:
       return
-    registeredTestEntries.setLen(0)
-    for u in 0 ..< registeredUnits.len:
-      let unit = registeredUnits[u]
-      if unit.suite.isNil:
-        registeredTestEntries.add RegisteredTestEntry(test: unit.test,
-          meta: unit.meta, unit: u)
-      else:
-        unittestStartPass(spList, u)
-        try:
-          unit.suite()
-        finally:
-          unittestEndPass()
-    registeredListed = true
-    registeredListedUnits = registeredUnits.len
+    entrypointsArgumentsTaken = true
+    protocolInitialized = true
+    protocolMode = pmDefault
+    testsFilters.clear()
+    protocolResultFile = ""
+    if not disabledParamFiltering:
+      for filter in frameworkFilters:
+        testsFilters.incl filter
 
-  proc unittestRegisteredTests*(): seq[RegisteredTest] =
-    ## The registered tests, in listing order (see "Deferred tests"). The
-    ## first call lists them: it runs each registered suite's body once in
-    ## list mode, which runs the suite's own code and none of its tests.
-    ## The place of a test in this list is the index `unittestRunTest`
-    ## takes.
-    unittestListTests()
-    for entry in registeredTestEntries:
-      result.add entry.test
+proc registerTestOnlyTest(suites: openArray[string]; testName,
+                          qualifier: string): int =
+  ## In a test-only build under `test/1`, adds a test to the listing and
+  ## returns its index; -1 otherwise, and for a test declared inside another
+  ## test's body, which is part of that test.
+  when unittestTestOnlyBuild:
+    if runningTestStatus != nil:
+      return -1
+    unittestEntryRegister(qualifier, suites, testName)
+  else:
+    -1
 
-  proc unittestTakeTests*(owner: string): seq[RegisteredTest] =
-    ## Takes the registered tests for `owner`, the component that owns the
-    ## program's arguments, and returns them (`unittestRegisteredTests`,
-    ## which lists them). An owner calls it before it reads the program's
-    ## arguments. From then on `std/unittest` answers nothing by itself,
-    ## reads no argument, and a `suite` or `test` that registers later (in
-    ## a block of tests the owner runs) runs where it is declared. Taking
-    ## them again returns them again.
-    discard owner
-    if not registeredTestsTaken:
-      registeredTestsTaken = true
-      # The owner reads the arguments: nothing a classic parse may already
-      # have taken (a `check` at module level can cause one) applies.
-      protocolInitialized = true
-      protocolMode = pmDefault
-      testsFilters.clear()
-      protocolResultFile = ""
-    unittestRegisteredTests()
-else:
-  # Every other build registers nothing; `suite` and `testImpl` bind these
-  # names, and compile none of them.
-  proc unittestNestedInRegistered(): bool = false
-  template unittestRegisterTest(args: varargs[untyped]) = discard
-  template unittestDeclaresGroup(at: untyped) = discard
+proc shouldRunTest(suiteName, testName: string; index: int): bool =
+  ## `shouldRunProtocolTest`, or under `test/1` the protocol's selection.
+  when unittestTestOnlyBuild:
+    let mode = unittestEntryBegin(testFailureMessage)
+    if mode != uemClassic:
+      return unittestEntrySelects(index)
+  shouldRunProtocolTest(suiteName, testName)
+
+proc beginTestOnlyTest(index: int) =
+  when unittestTestOnlyBuild:
+    unittestEntryStarted(index)
+
+proc endTestOnlyTest(index: int; status: TestStatus;
+                     enclosing: ptr TestStatus) =
+  ## Records a test's result for `test/1`. A test declared inside another
+  ## test's body fails the enclosing test when it fails.
+  when unittestTestOnlyBuild:
+    if unittestEntryBegin(testFailureMessage) != uemRun:
+      return
+    if index < 0:
+      if status == TestStatus.FAILED and enclosing != nil:
+        enclosing[] = TestStatus.FAILED
+      return
+    case status
+    of TestStatus.OK:
+      unittestEntryEnded(index, "pass", "")
+    of TestStatus.SKIPPED:
+      unittestEntryEnded(index, "skip", protocolSkipReason)
+    of TestStatus.FAILED:
+      unittestEntryEnded(index, "fail", testFailureMessage())
 
 proc ensureInitialized() {.gcsafe.} =
   parseProtocolArgs()
@@ -2075,132 +1525,81 @@ proc testEnded(testResult: TestResult) =
     formatter.testEnded(testResult)
   writeProtocolResult(testResult)
 
-when unittestTestOnlyBuild:
-  template suite*(name, body) {.dirty.} =
-    ## Declare a test suite identified by `name` with optional ``setup``
-    ## and/or ``teardown`` section. In this test-only build the suite's
-    ## body is a procedure that registers when the module is initialised,
-    ## and runs once to list the suite's tests and once for each of its
-    ## tests that runs, with only that test's body running (see "Deferred
-    ## tests").
-    bind formatters, ensureInitialized, ensureProtocolExitProc, suiteEnded,
-      enterEntry, protocolEntryOwner, eoEntrypoints, unittestDeclaresSuite,
-      unittestAction, uaRegister, uaPass, unittestRegisterSuite,
-      unittestEnterSuite, unittestLeaveSuite
+template suite*(name, body) {.dirty.} =
+  ## Declare a test suite identified by `name` with optional ``setup``
+  ## and/or ``teardown`` section.
+  ##
+  ## A test suite is a series of one or more related tests sharing a
+  ## common fixture (``setup``, ``teardown``). The fixture is executed
+  ## for EACH test.
+  ##
+  ##   ```nim
+  ##   suite "test suite for addition":
+  ##     setup:
+  ##       let result = 4
+  ##
+  ##     test "2 + 2 = 4":
+  ##       check(2+2 == result)
+  ##
+  ##     test "(2 + -2) != 4":
+  ##       check(2 + -2 != result)
+  ##
+  ##     # No teardown needed
+  ##   ```
+  ##
+  ## The suite will run the individual test cases in the order in which
+  ## they were listed. With default global settings the above code prints:
+  ##
+  ##     [Suite] test suite for addition
+  ##       [OK] 2 + 2 = 4
+  ##       [OK] (2 + -2) != 4
+  bind formatters, ensureInitialized, ensureProtocolExitProc, suiteEnded,
+    enterArguments, entrypointsOwnArguments, declareTestsEntry,
+    unittestTestOnlyBuild
 
-    unittestDeclaresSuite(name)
-    block:
-      proc testSuiteProcIMPL() =
-        template setup(setupBody: untyped) {.dirty, used.} =
-          var testSetupIMPLFlag {.used.} = true
-          template testSetupIMPL: untyped {.dirty.} = setupBody
+  block:
+    template setup(setupBody: untyped) {.dirty, used.} =
+      var testSetupIMPLFlag {.used.} = true
+      template testSetupIMPL: untyped {.dirty.} = setupBody
 
-        template teardown(teardownBody: untyped) {.dirty, used.} =
-          var testTeardownIMPLFlag {.used.} = true
-          template testTeardownIMPL: untyped {.dirty.} = teardownBody
+    template teardown(teardownBody: untyped) {.dirty, used.} =
+      var testTeardownIMPLFlag {.used.} = true
+      template testTeardownIMPL: untyped {.dirty.} = teardownBody
 
-        let testSuiteName {.used.} = name
-        let testSuiteEnteredIMPL = unittestEnterSuite(testSuiteName)
-        try:
-          body
-        finally:
-          unittestLeaveSuite(testSuiteEnteredIMPL)
-
-      let testSuiteActionIMPL = unittestAction()
-      if testSuiteActionIMPL == uaRegister:
-        # Its tests are listed and run later, each in a pass of its own,
-        # and `unittestRunTest` announces the suite then.
-        unittestRegisterSuite(testSuiteProcIMPL)
-      elif testSuiteActionIMPL == uaPass:
-        # A suite inside a registered suite's body: part of the pass.
-        testSuiteProcIMPL()
-      else:
-        # Inside a running test, or in a block of tests an owner runs: the
-        # suite runs here and announces itself, as in any other build.
-        let testSuiteEntryOwnerIMPL {.used.} = protocolEntryOwner(
-          declared(entryArgs) and declared(parseSelector),
-          declared(queueProtocolExitHook) and declared(entryRunWanted))
-        let testSuiteEntryFiltersIMPL {.used.} =
-          when declared(frameworkArgs) and declared(testsSelected):
-            (if testSuiteEntryOwnerIMPL == eoEntrypoints and testsSelected():
-               frameworkArgs()
-             else: newSeq[string]())
-          else: newSeq[string]()
-        enterEntry(testSuiteEntryOwnerIMPL, testSuiteEntryFiltersIMPL)
-        ensureInitialized()
-        ensureProtocolExitProc()
-        try:
-          for formatter in formatters:
-            formatter.suiteStarted(name)
-          testSuiteProcIMPL()
-        finally:
-          suiteEnded()
-
-else:
-  template suite*(name, body) {.dirty.} =
-    ## Declare a test suite identified by `name` with optional ``setup``
-    ## and/or ``teardown`` section.
-    ##
-    ## A test suite is a series of one or more related tests sharing a
-    ## common fixture (``setup``, ``teardown``). The fixture is executed
-    ## for EACH test.
-    ##
-    ##   ```nim
-    ##   suite "test suite for addition":
-    ##     setup:
-    ##       let result = 4
-    ##
-    ##     test "2 + 2 = 4":
-    ##       check(2+2 == result)
-    ##
-    ##     test "(2 + -2) != 4":
-    ##       check(2 + -2 != result)
-    ##
-    ##     # No teardown needed
-    ##   ```
-    ##
-    ## The suite will run the individual test cases in the order in which
-    ## they were listed. With default global settings the above code prints:
-    ##
-    ##     [Suite] test suite for addition
-    ##       [OK] 2 + 2 = 4
-    ##       [OK] (2 + -2) != 4
-    bind formatters, ensureInitialized, ensureProtocolExitProc, suiteEnded,
-      enterEntry, protocolEntryOwner, eoEntrypoints
-
-    block:
-      template setup(setupBody: untyped) {.dirty, used.} =
-        var testSetupIMPLFlag {.used.} = true
-        template testSetupIMPL: untyped {.dirty.} = setupBody
-
-      template teardown(teardownBody: untyped) {.dirty, used.} =
-        var testTeardownIMPLFlag {.used.} = true
-        template testTeardownIMPL: untyped {.dirty.} = teardownBody
-
-      let testSuiteName {.used.} = name
-
-      # Who owns the program's arguments is decided here, where the user's
-      # module is in scope: this template is dirty, so `declared` sees its
-      # imports. Under nim-entrypoints the tests take the filters it hands a
-      # test framework, when its tests entry was selected.
-      let testSuiteEntryOwnerIMPL {.used.} = protocolEntryOwner(
-        declared(entryArgs) and declared(parseSelector),
-        declared(queueProtocolExitHook) and declared(entryRunWanted))
-      let testSuiteEntryFiltersIMPL {.used.} =
-        when declared(frameworkArgs) and declared(testsSelected):
-          (if testSuiteEntryOwnerIMPL == eoEntrypoints and testsSelected():
-             frameworkArgs()
-           else: newSeq[string]())
+    let testSuiteName {.used.} = name
+    when unittestTestOnlyBuild:
+      # The names of the suites this one is in, and its own, outermost
+      # first: one part each of a test's `test/1` qualified name. The outer
+      # suite's list is read before this one's shadows it.
+      let testSuiteOuterPartsIMPL {.used.} =
+        when declared(testSuitePartsIMPL): testSuitePartsIMPL
         else: newSeq[string]()
-      enterEntry(testSuiteEntryOwnerIMPL, testSuiteEntryFiltersIMPL)
-      ensureInitialized()
-      ensureProtocolExitProc()
-      try:
-        for formatter in formatters:
-          formatter.suiteStarted(name)
-        body
-      finally:
-        suiteEnded()
+      let testSuitePartsIMPL {.used.} = testSuiteOuterPartsIMPL & testSuiteName
+
+    # In a test-only build, the program's tests entry is declared here.
+    declareTestsEntry(name)
+
+    # Who owns the program's arguments is decided here, where the user's
+    # module is in scope: this template is dirty, so `declared` sees its
+    # imports. Under nim-entrypoints the tests take the filters it hands a
+    # test framework, when its tests entry was selected.
+    let testSuiteEntrypointsIMPL {.used.} = entrypointsOwnArguments(
+      declared(entryArgs) and declared(parseSelector))
+    let testSuiteEntryFiltersIMPL {.used.} =
+      when declared(frameworkArgs) and declared(testsSelected):
+        (if testSuiteEntrypointsIMPL and testsSelected():
+           frameworkArgs()
+         else: newSeq[string]())
+      else: newSeq[string]()
+    enterArguments(testSuiteEntrypointsIMPL, testSuiteEntryFiltersIMPL)
+    ensureInitialized()
+    ensureProtocolExitProc()
+    try:
+      for formatter in formatters:
+        formatter.suiteStarted(name)
+      body
+    finally:
+      suiteEnded()
 
 proc exceptionTypeName(e: ref Exception): string {.inline.} =
   if e == nil: "<foreign exception>"
@@ -2236,10 +1635,6 @@ template testGroup*(name: string; body: untyped) {.dirty.} =
   ## SET of tests: the interesting case is a whole suite sharing one resource,
   ## and repeating `group = "db-access"` on each test invites the typo that
   ## silently splits the set in two.
-  bind unittestDeclaresGroup
-  # In a test-only build, the place check of `suite` and `test` (see
-  # "Deferred tests"); a group's own `block` is not one it refuses.
-  unittestDeclaresGroup(name)
   block:
     let testGroupName {.used.} = name
     body
@@ -2310,102 +1705,9 @@ template fail* =
   checkpoints = @[]
 
 
-when unittestTestOnlyBuild:
-  proc unittestRunBody(testName, suiteName: string;
-                       body: RegisteredTestBody): RegisteredTestOutcome =
-    ## Runs a registered test's `setup`, body and `teardown` (`body`), with
-    ## the output formatters told of it as in any other build, and returns
-    ## its status, its duration and its message. A failure also sets the
-    ## program's exit code to 1, as a failing test does in every build.
-    checkpoints = @[]
-    resetProtocolTestState()
-    var testStatusIMPL = TestStatus.OK
-    # As `testImpl` does: `fail` in a helper procedure reaches the status
-    # through `runningTestStatus`.
-    var enclosing: ptr TestStatus
-    enclosing = runningTestStatus
-    runningTestStatus = addr testStatusIMPL
-    let wasRunning = registeredTestRunning
-    registeredTestRunning = true
-    for formatter in formatters:
-      formatter.testStarted(testName)
-    let start = getMonoTime()
-    try:
-      body(addr testStatusIMPL)
-    except Exception:
-      let e = getCurrentException()
-      checkpoint("Unhandled exception: " & getCurrentExceptionMsg() & " [" &
-        exceptionTypeName(e) & "]")
-      var stackTrace = e.getStackTrace()
-      fail()
-    except:
-      checkpoint("Unhandled exception: " & getCurrentExceptionMsg() &
-        " [<foreign exception>]")
-      fail()
-    finally:
-      runningTestStatus = enclosing
-      registeredTestRunning = wasRunning
-      result.durationMs = (getMonoTime() - start).inMilliseconds
-      result.status = testStatusIMPL
-      case testStatusIMPL
-      of TestStatus.OK: discard
-      of TestStatus.SKIPPED: result.message = protocolSkipReason
-      of TestStatus.FAILED: result.message = testProtocolFailureMessage("")
-      # The classic flag protocol's exit codes, as `testImpl` sets them.
-      if testStatusIMPL == TestStatus.FAILED:
-        setProgramResult 1
-      elif protocolMode == pmRun and testStatusIMPL == TestStatus.SKIPPED:
-        setProgramResult 2
-      elif protocolMode == pmRun:
-        setProgramResult 0
-      testEnded(TestResult(suiteName: suiteName, testName: testName,
-        status: testStatusIMPL))
-      checkpoints = @[]
-
-  proc unittestPassTest(testName, qualifier, file: string; line, column: int;
-                        bodyHash, group: string; threadsRequired: int;
-                        xfail: string; tags: openArray[string];
-                        deterministic: bool; body: RegisteredTestBody) =
-    ## A `test` met by a pass over a registered suite's body. Its identity
-    ## is its qualified name and how many tests of that name the pass met
-    ## before it. The list pass lists it; a run pass runs its body only
-    ## when it is the selected test, and passes over it otherwise.
-    let suiteName = if suitePassPath.len > 0: suitePassPath[^1] else: ""
-    let qualified = unittestQualified(qualifier, suitePassPath, testName)
-    var occurrence = 0
-    var counted = false
-    for seen in suitePassSeen.mitems:
-      if seen.qualified == qualified:
-        occurrence = seen.count
-        inc seen.count
-        counted = true
-        break
-    if not counted:
-      suitePassSeen.add (qualified, 1)
-    case suitePassMode
-    of spList:
-      registeredTestEntries.add RegisteredTestEntry(
-        test: RegisteredTest(name: testName, suiteName: suiteName,
-          qualified: qualified),
-        meta: TestMetadata(suiteName: suiteName, testName: testName,
-          file: file, line: line, column: column, bodyHash: bodyHash,
-          group: group, threadsRequired: threadsRequired, xfail: xfail,
-          tags: @tags, deterministic: deterministic),
-        unit: suitePassUnit, occurrence: occurrence)
-    of spRun:
-      if not suitePassRan and qualified == suitePassWanted.qualified and
-          occurrence == suitePassWanted.occurrence:
-        suitePassRan = true
-        suitePassOutcome = unittestRunBody(testName, suiteName, body)
-    of spNone:
-      discard
-else:
-  template unittestPassTest(args: varargs[untyped]) = discard
-  proc unittestAction(): UnittestAction = uaClassic
-
 template testImpl(name: untyped; xfail: string; tags: openArray[string];
                   group: string; threadsRequired: int; deterministic: bool;
-                  qualifier: string; deferred: bool; body: untyped) {.dirty.} =
+                  qualifier: string; body: untyped) {.dirty.} =
   ## The body of `test`, with the declared metadata already separated out by
   ## that macro. Kept a `{.dirty.}` template rather than folded into the macro
   ## so the expansion stays readable and, more importantly, so
@@ -2413,22 +1715,33 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
   ## site: `getAst` on a template preserves the instantiation stack, and the
   ## emitted `line`/`column` are byte-identical to what the plain template
   ## reported before this macro existed.
-  ##
-  ## `deferred` is true in a test-only build: the test then registers
-  ## outside a suite, is listed or runs when selected in a pass over a
-  ## registered suite's body (see "Deferred tests"), and runs where it is
-  ## declared inside a running test or after an owner took the registered
-  ## tests, as in every other build.
   bind shouldRun, checkpoints, formatters, ensureInitialized, testEnded,
     exceptionTypeName, setProgramResult, protocolBodyHash, registerProtocolTest,
-    resetProtocolTestState, ensureProtocolExitProc, shouldRunProtocolTest,
-    protocolMode, pmRun, protocolDefaultGroup, runningTestStatus, enterEntry,
-    protocolEntryOwner, eoEntrypoints, TestStatus, TestResult,
-    checkpoint, fail, protocolProjectDir, protocolRelativeFile, testStarted,
-    unittestAction, uaClassic, uaRegister, uaPass, unittestNestedInRegistered,
-    unittestRegisterTest, unittestPassTest
+    resetProtocolTestState, ensureProtocolExitProc, shouldRunTest,
+    protocolMode, pmRun, protocolDefaultGroup, runningTestStatus,
+    enterArguments, entrypointsOwnArguments, declareTestsEntry,
+    registerTestOnlyTest, beginTestOnlyTest, endTestOnlyTest, protocolNoTags,
+    TestStatus, TestResult, checkpoint, fail, protocolProjectDir,
+    protocolRelativeFile, testStarted
 
   block:
+    # In a test-only build, the program's tests entry is declared here.
+    declareTestsEntry(name)
+
+    # `getAst` leaves `entryArgs` and its peers unbound, so like `suite`'s
+    # check this one resolves in the module that wrote the `test`.
+    let testEntrypointsIMPL {.used.} = entrypointsOwnArguments(
+      declared(entryArgs) and declared(parseSelector))
+    let testEntryFiltersIMPL {.used.} =
+      when declared(frameworkArgs) and declared(testsSelected):
+        (if testEntrypointsIMPL and testsSelected():
+           frameworkArgs()
+         else: newSeq[string]())
+      else: newSeq[string]()
+    enterArguments(testEntrypointsIMPL, testEntryFiltersIMPL)
+    ensureInitialized()
+    ensureProtocolExitProc()
+
     let currentSuiteNameIMPL {.used.} =
       when declared(testSuiteName): testSuiteName else: ""
     let currentGroupIMPL {.used.} =
@@ -2452,109 +1765,76 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
       body
 
     let testBodyHashIMPLValue {.used.} = protocolBodyHash(testBodyIMPL)
-    let testActionIMPL {.used.} =
-      when deferred: unittestAction() else: uaClassic
-    if testActionIMPL == uaRegister:
-      when deferred:
-        unittestRegisterTest(currentSuiteNameIMPL, name, qualifier,
-          protocolRelativeFile(testLocationIMPL.filename, protocolProjectDir),
-          testLocationIMPL.line, testLocationIMPL.column,
-          testBodyHashIMPLValue, currentGroupIMPL, threadsRequired, xfail,
-          tags, deterministic, testBodyIMPL)
-    elif testActionIMPL == uaPass:
-      when deferred:
-        unittestPassTest(name, qualifier,
-          protocolRelativeFile(testLocationIMPL.filename, protocolProjectDir),
-          testLocationIMPL.line, testLocationIMPL.column,
-          testBodyHashIMPLValue, currentGroupIMPL, threadsRequired, xfail,
-          tags, deterministic, testBodyIMPL)
-    else:
-      # `getAst` leaves `entryArgs` and its peers unbound, so like `suite`'s
-      # check this one resolves in the module that wrote the `test`.
-      let testEntryOwnerIMPL {.used.} = protocolEntryOwner(
-        declared(entryArgs) and declared(parseSelector),
-        declared(queueProtocolExitHook) and declared(entryRunWanted))
-      let testEntryFiltersIMPL {.used.} =
-        when declared(frameworkArgs) and declared(testsSelected):
-          (if testEntryOwnerIMPL == eoEntrypoints and testsSelected():
-             frameworkArgs()
-           else: newSeq[string]())
-        else: newSeq[string]()
-      enterEntry(testEntryOwnerIMPL, testEntryFiltersIMPL)
-      ensureInitialized()
-      ensureProtocolExitProc()
+    registerProtocolTest(
+      currentSuiteNameIMPL,
+      name,
+      protocolRelativeFile(testLocationIMPL.filename, protocolProjectDir),
+      testLocationIMPL.line,
+      testLocationIMPL.column,
+      testBodyHashIMPLValue,
+      currentGroupIMPL,
+      threadsRequired,
+      xfail,
+      tags,
+      deterministic
+    )
+    let testProtocolIndexIMPL {.used.} = registerTestOnlyTest(
+      (when declared(testSuitePartsIMPL): testSuitePartsIMPL
+       else: protocolNoTags), name, qualifier)
 
-      registerProtocolTest(
-        currentSuiteNameIMPL,
-        name,
-        protocolRelativeFile(testLocationIMPL.filename, protocolProjectDir),
-        testLocationIMPL.line,
-        testLocationIMPL.column,
-        testBodyHashIMPLValue,
-        currentGroupIMPL,
-        threadsRequired,
-        xfail,
-        tags,
-        deterministic
-      )
-      # Inside a registered test that is running (a test-only build), a
-      # test is part of the enclosing one: it runs whatever the filters say,
-      # and its failure fails the enclosing test.
-      let testNestedIMPL {.used.} =
-        when deferred: unittestNestedInRegistered() else: false
+    if shouldRunTest(currentSuiteNameIMPL, name, testProtocolIndexIMPL):
+      checkpoints = @[]
+      resetProtocolTestState()
+      var testStatusIMPL {.inject.} = TestStatus.OK
+      # Publish the status variable for the duration of the body so a `fail`
+      # compiled outside this scope — every `check` in a helper `proc` — can
+      # still reach it. Saved and restored rather than nilled: the value is
+      # whatever was published when this test started, so a test reached from
+      # inside another test's body cannot strand the outer one.
+      # Keep declaration and assignment separate. The hot-code-reloading
+      # transform lifts initialized locals behind a guard; on the JS backend
+      # that guard can absorb the following try and leave its finally orphaned.
+      var enclosingTestStatusIMPL: ptr TestStatus
+      enclosingTestStatusIMPL = runningTestStatus
+      runningTestStatus = addr testStatusIMPL
 
-      if testNestedIMPL or shouldRunProtocolTest(currentSuiteNameIMPL, name):
+      for formatter in formatters:
+        formatter.testStarted(name)
+
+      beginTestOnlyTest(testProtocolIndexIMPL)
+      try:
+        testBodyIMPL(addr testStatusIMPL)
+
+      except Exception:
+        let e = getCurrentException()
+        let eTypeDesc = "[" & exceptionTypeName(e) & "]"
+        checkpoint("Unhandled exception: " & getCurrentExceptionMsg() & " " & eTypeDesc)
+        var stackTrace {.inject.} = e.getStackTrace()
+        fail()
+
+      except:
+        checkpoint("Unhandled exception: " & getCurrentExceptionMsg() & " [<foreign exception>]")
+        fail()
+
+      finally:
+        # Unpublish before anything else in the teardown path: a `fail` from a
+        # formatter or from `testEnded` belongs to no test.
+        runningTestStatus = enclosingTestStatusIMPL
+        if testStatusIMPL == TestStatus.FAILED:
+          setProgramResult 1
+        elif protocolMode == pmRun and testStatusIMPL == TestStatus.SKIPPED:
+          setProgramResult 2
+        elif protocolMode == pmRun:
+          setProgramResult 0
+        let testResult = TestResult(
+          suiteName: currentSuiteNameIMPL,
+          testName: name,
+          status: testStatusIMPL
+        )
+        testEnded(testResult)
+        endTestOnlyTest(testProtocolIndexIMPL, testStatusIMPL,
+          enclosingTestStatusIMPL)
         checkpoints = @[]
-        resetProtocolTestState()
-        var testStatusIMPL {.inject.} = TestStatus.OK
-        # Publish the status variable for the duration of the body so a `fail`
-        # compiled outside this scope — every `check` in a helper `proc` — can
-        # still reach it. Saved and restored rather than nilled: the value is
-        # whatever was published when this test started, so a test reached from
-        # inside another test's body cannot strand the outer one.
-        # Keep declaration and assignment separate. The hot-code-reloading
-        # transform lifts initialized locals behind a guard; on the JS backend
-        # that guard can absorb the following try and leave its finally orphaned.
-        var enclosingTestStatusIMPL: ptr TestStatus
-        enclosingTestStatusIMPL = runningTestStatus
-        runningTestStatus = addr testStatusIMPL
-
-        for formatter in formatters:
-          formatter.testStarted(name)
-
-        try:
-          testBodyIMPL(addr testStatusIMPL)
-
-        except Exception:
-          let e = getCurrentException()
-          let eTypeDesc = "[" & exceptionTypeName(e) & "]"
-          checkpoint("Unhandled exception: " & getCurrentExceptionMsg() & " " & eTypeDesc)
-          var stackTrace {.inject.} = e.getStackTrace()
-          fail()
-
-        except:
-          checkpoint("Unhandled exception: " & getCurrentExceptionMsg() & " [<foreign exception>]")
-          fail()
-
-        finally:
-          # Unpublish before anything else in the teardown path: a `fail` from a
-          # formatter or from `testEnded` belongs to no test.
-          runningTestStatus = enclosingTestStatusIMPL
-          if testStatusIMPL == TestStatus.FAILED:
-            setProgramResult 1
-            if testNestedIMPL and enclosingTestStatusIMPL != nil:
-              enclosingTestStatusIMPL[] = TestStatus.FAILED
-          elif protocolMode == pmRun and testStatusIMPL == TestStatus.SKIPPED:
-            setProgramResult 2
-          elif protocolMode == pmRun:
-            setProgramResult 0
-          let testResult = TestResult(
-            suiteName: currentSuiteNameIMPL,
-            testName: name,
-            status: testStatusIMPL
-          )
-          testEnded(testResult)
-          checkpoints = @[]
 
 macro test*(args: varargs[untyped]): untyped =
   ## Define a single test case identified by `name`, optionally declaring what
@@ -2673,16 +1953,8 @@ macro test*(args: varargs[untyped]): untyped =
   let qualifier =
     when unittestTestOnlyBuild: newLit(unittestQualifier(body.lineInfoObj.filename))
     else: newLit("")
-  result = newStmtList()
-  when unittestTestOnlyBuild:
-    # The program declares deferred tests, for an owner to take; and none
-    # may be declared after an owner took them, nor in a loop or a
-    # module-level block outside a suite.
-    unittestNoteDeclaration(name, "test")
-    result.add unittestPlaceCheck(name, "test")
-  result.add getAst(testImpl(name, xfail, tags, group, threadsRequired,
-                             deterministic, qualifier,
-                             newLit(unittestTestOnlyBuild), body))
+  result = getAst(testImpl(name, xfail, tags, group, threadsRequired,
+                           deterministic, qualifier, body))
 
 template skip*(reason = "") =
   ## Mark the test as skipped. Should be used directly
@@ -2895,423 +2167,3 @@ macro expect*(exceptions: varargs[typed], body: untyped): untyped =
 proc disableParamFiltering* =
   ## disables filtering tests with the command line params
   disabledParamFiltering = true
-
-# ---------------------------------------------------------------------------
-# Running the registered tests of a test-only build
-# ---------------------------------------------------------------------------
-#
-# See "Deferred tests" in the module documentation: the procedures an owner
-# of the program's arguments calls, `std/unittest`'s own answer, and the
-# point after the program's main code where `std/unittest` answers when no
-# owner took the tests.
-
-when unittestTestOnlyBuild:
-  proc unittestRunTest*(index: int): RegisteredTestOutcome =
-    ## Runs the registered test at `index` (its place in
-    ## `unittestRegisteredTests`), with the output formatters told of it as
-    ## in any other build, and returns its status, its duration and its
-    ## message. A test in a suite runs in a pass of its own over the
-    ## suite's body: the suite's code runs, and of its tests only this one
-    ## runs, with its `setup` and `teardown`. A test outside a suite runs
-    ## its `setup`, body and `teardown`. A failure also sets the program's
-    ## exit code to 1, as a failing test does in every build. A test
-    ## declared inside the test's body runs as part of it, and its failure
-    ## fails the test. A test that ends the process (`quit`,
-    ## `abortOnError`) does not return here: its owner's exit procedure
-    ## reports it. The suite of the test is announced to the formatters when
-    ## it differs from the previous test's; `unittestEndTests` ends the last.
-    unittestListTests()
-    let entry = registeredTestEntries[index]
-    ensureInitialized()
-    if registeredSuiteOpen and registeredSuiteName != entry.test.suiteName:
-      registeredSuiteOpen = false
-      suiteEnded()
-    if not registeredSuiteOpen and entry.test.suiteName.len > 0:
-      registeredSuiteOpen = true
-      registeredSuiteName = entry.test.suiteName
-      for formatter in formatters:
-        formatter.suiteStarted(entry.test.suiteName)
-    let unit = registeredUnits[entry.unit]
-    if unit.suite.isNil:
-      return unittestRunBody(entry.test.name, entry.test.suiteName, unit.body)
-    unittestStartPass(spRun, entry.unit)
-    suitePassWanted = (entry.test.qualified, entry.occurrence)
-    var raised = ""
-    try:
-      unit.suite()
-    except Exception:
-      raised = "Unhandled exception in the suite's code: " &
-        getCurrentExceptionMsg() & " [" &
-        exceptionTypeName(getCurrentException()) & "]"
-    except:
-      raised = "Unhandled exception in the suite's code: " &
-        getCurrentExceptionMsg() & " [<foreign exception>]"
-    finally:
-      unittestEndPass()
-    if suitePassRan:
-      result = suitePassOutcome
-      if raised.len > 0:
-        # The test ran, and the suite's code after it failed: so did the
-        # test's run.
-        result.status = TestStatus.FAILED
-        result.message.add (if result.message.len > 0: "\n" else: "") &
-          raised
-        setProgramResult 1
-        for formatter in formatters:
-          formatter.failureOccurred(@[raised], "")
-    else:
-      # The suite's code ended before it declared the test, or declared it
-      # under another name: the test failed, and says why.
-      let why =
-        if raised.len > 0: raised
-        else: "the test was not declared when its suite's code ran again " &
-          "(its name, or the code that declares it, changed since the " &
-          "tests were listed)"
-      result = unittestRunBody(entry.test.name, entry.test.suiteName,
-        proc (testStatusIMPL: ptr TestStatus) =
-          checkpoint(why)
-          fail())
-
-  proc unittestEndTests*() =
-    ## Tells the output formatters that the suite of the last test
-    ## `unittestRunTest` ran has ended. An owner calls it after the last
-    ## test it runs; `std/unittest`'s own answer does.
-    if registeredSuiteOpen:
-      registeredSuiteOpen = false
-      suiteEnded()
-
-  # `test/1`, answered by `std/unittest` itself.
-
-  var
-    testProtocolOut {.threadvar.}: string
-      ## `--out=<path>`.
-    testProtocolOutcomes {.threadvar.}: seq[TestProtocolOutcome]
-      ## The tests that ran, in the order they ran.
-    testProtocolRunning {.threadvar.}: bool
-    testProtocolCurrent {.threadvar.}: int
-      ## While `testProtocolRunning`, the test running now (its index), so
-      ## that a test that ends the process is reported as failed.
-    testProtocolCurrentStart {.threadvar.}: MonoTime
-
-  proc testProtocolTestJson(index: int): string =
-    let t = registeredTestEntries[index].test
-    "{\"name\":" & jsonString(t.name) & ",\"qualified\":" &
-      jsonString(t.qualified) & ",\"id\":" & jsonString("#" & $(index + 1))
-
-  proc testProtocolListDocument(): string =
-    result = "{\"schema\":\"test-list/1\",\"tests\":["
-    for i in 0 ..< registeredTestEntries.len:
-      if i > 0:
-        result.add ","
-      result.add testProtocolTestJson(i)
-      result.add "}"
-    result.add "]}"
-
-  proc testProtocolResultDocument(): string =
-    result = "{\"schema\":\"test-result/1\",\"tests\":["
-    for i, o in testProtocolOutcomes:
-      if i > 0:
-        result.add ","
-      result.add testProtocolTestJson(o.index)
-      result.add ",\"status\":" & jsonString(o.status) & ",\"durationMs\":" &
-        $o.durationMs
-      if o.message.len > 0:
-        result.add ",\"message\":" & jsonString(o.message)
-      result.add "}"
-    result.add "]}"
-
-  proc testProtocolResultExit(): int =
-    ## The exit code the result document gives.
-    for o in testProtocolOutcomes:
-      if o.status == "fail":
-        return 1
-    0
-
-  proc testProtocolWriteAnswer(document: string) =
-    ## Writes the answer file once, whole: a temporary file in the same
-    ## directory, renamed onto the path. A failure is named on standard
-    ## error with exit code 70.
-    let temporary = testProtocolOut & ".tmp-" & $getCurrentProcessId()
-    try:
-      writeFile(temporary, document)
-      moveFile(temporary, testProtocolOut)
-    except CatchableError as e:
-      try:
-        if fileExists(temporary):
-          removeFile(temporary)
-      except CatchableError:
-        discard
-      testProtocolRefuse(testProtocolSoftwareExit, "cannot write the " &
-        "answer file " & testProtocolOut.escape & ": " & e.msg)
-
-  proc testProtocolMatches(index: int; test: string): bool =
-    ## Whether `test` (an id, a qualified name or a short name, read as
-    ## `test/1` reads it) names the registered test at `index`.
-    let t = registeredTestEntries[index].test
-    if not testProtocolNameIsValid(t.name, t.qualified):
-      return false
-    if isTestProtocolIdForm(test):
-      return test == "#" & $(index + 1)
-    if "::" in test:
-      return t.qualified == test
-    t.name == test
-
-  proc testProtocolCandidates(indices: openArray[int]): string =
-    for i in indices:
-      result.add "\n  " & registeredTestEntries[i].test.qualified & " #" &
-        $(i + 1)
-
-  proc testProtocolCheckNames(indices: openArray[int]) =
-    ## Exits with 70, before anything is written or run, when a test among
-    ## `indices` cannot be named under `test/1`.
-    for i in indices:
-      let t = registeredTestEntries[i].test
-      if not testProtocolNameIsValid(t.name, t.qualified):
-        testProtocolRefuse(testProtocolSoftwareExit, "the test " &
-          t.qualified.escape & " cannot be named (a part of its name is " &
-          "empty or holds a line break or a NUL); rename the test")
-
-  proc testProtocolEndedEarly() =
-    ## The exit procedure of a `test/1` run: when a test ends the process
-    ## (`quit`, `abortOnError`) and exit procedures run, that test failed,
-    ## and the answer names it so, with exit code 1.
-    if not testProtocolRunning:
-      return
-    testProtocolRunning = false
-    testProtocolOutcomes.add TestProtocolOutcome(index: testProtocolCurrent,
-      status: "fail",
-      durationMs: (getMonoTime() - testProtocolCurrentStart).inMilliseconds,
-      message: testProtocolFailureMessage(
-        "the test ended the process before it finished"))
-    testProtocolWriteAnswer(testProtocolResultDocument())
-    testProtocolEnd(1)
-
-  proc testProtocolAnswer(args: openArray[string]) {.noreturn.} =
-    ## Answers `test/1` with `args`, the protocol's arguments (those after
-    ## `--exec-protocol=test/1`). Every argument, each `--run-exact` name
-    ## included, and the run id and slot are checked before any test runs,
-    ## so a refusal runs no test and writes no answer.
-    var list = false
-    var exact: seq[string] = @[]
-    var runId, slot = ""
-    var problem = ""
-    for arg in args:
-      if arg == "--list":
-        list = true
-      elif arg.startsWith("--run-exact="):
-        let test = arg.substr("--run-exact=".len)
-        if test.len == 0:
-          problem = "--run-exact= needs a test: --run-exact=<test>"
-        exact.add test
-      elif arg.startsWith("--out="):
-        if testProtocolOut.len > 0:
-          problem = "--out is given twice"
-        testProtocolOut = arg.substr("--out=".len)
-        if testProtocolOut.len == 0:
-          problem = "--out= needs a path: --out=<path>"
-      elif arg.startsWith("--run-id="):
-        runId = arg.substr("--run-id=".len)
-        if runId.len == 0:
-          problem = "--run-id= needs a value: --run-id=<id>"
-      elif arg.startsWith("--slot="):
-        slot = arg.substr("--slot=".len)
-        if not slot.isDecimalText:
-          problem = arg & ": a slot is a decimal integer from 0"
-      else:
-        problem = arg.escape & " is not an argument of " & testProtocolId &
-          " (it takes --out=<path>, --list, --run-exact=<test>, " &
-          "--run-id=<id> and --slot=<n>)"
-      if problem.len > 0:
-        break
-    if problem.len == 0 and testProtocolOut.len == 0:
-      problem = testProtocolId & " needs --out=<path>, the answer file"
-    if problem.len == 0 and list and exact.len > 0:
-      problem = "--list cannot be combined with --run-exact"
-    if problem.len == 0:
-      # The argument wins; the environment is read only without it.
-      if runId.len == 0:
-        runId = getEnv(testProtocolRunIdEnv)
-      if slot.len == 0:
-        slot = getEnv(testProtocolSlotEnv)
-        if slot.len > 0 and not slot.isDecimalText:
-          problem = testProtocolSlotEnv & "=" & slot & ": a slot is a " &
-            "decimal integer from 0"
-    if problem.len == 0 and slot.len > 0:
-      try:
-        testProtocolSlot = parseInt(slot)
-        testProtocolSlotGiven = true
-      except ValueError:
-        problem = "the slot " & slot & " is out of range"
-    if problem.len > 0:
-      testProtocolRefuse(testProtocolUsageExit, problem)
-
-    # Every test has registered: the program's main code has returned, or
-    # the owner that calls this took the tests. List them (the suites'
-    # code runs, none of their tests), then resolve the selection, in the
-    # order given, each test once, before any test runs.
-    unittestListTests()
-    var all: seq[int] = @[]
-    for i in 0 ..< registeredTestEntries.len:
-      all.add i
-    var selection: seq[int] = @[]
-    for test in exact:
-      var found: seq[int] = @[]
-      for i in all:
-        if testProtocolMatches(i, test):
-          found.add i
-      if found.len == 0:
-        testProtocolRefuse(testProtocolUsageExit, "--run-exact=" & test &
-          ": no test is named so (a test is named by its id, #<n>, its " &
-          "qualified name or its short name, as --list writes them); " &
-          "the tests are:" & testProtocolCandidates(all))
-      if found.len > 1:
-        testProtocolRefuse(testProtocolUsageExit, "--run-exact=" & test &
-          ": names " & $found.len & " tests; select one by its " &
-          "qualified name or its id:" & testProtocolCandidates(found))
-      if found[0] notin selection:
-        selection.add found[0]
-    if exact.len == 0 and not list:
-      selection = all
-    testProtocolCheckNames(if list: all else: selection)
-
-    testProtocolRunId = runId
-    # A program a test starts does not inherit them.
-    delEnv(testProtocolRunIdEnv)
-    delEnv(testProtocolSlotEnv)
-    if list:
-      testProtocolWriteAnswer(testProtocolListDocument())
-      testProtocolEnd(0)
-    addExitProc(testProtocolEndedEarly)
-    for index in selection:
-      testProtocolCurrent = index
-      testProtocolCurrentStart = getMonoTime()
-      testProtocolRunning = true
-      let outcome = unittestRunTest(index)
-      testProtocolRunning = false
-      testProtocolOutcomes.add TestProtocolOutcome(index: index,
-        status: (case outcome.status
-                 of TestStatus.OK: "pass"
-                 of TestStatus.SKIPPED: "skip"
-                 of TestStatus.FAILED: "fail"),
-        durationMs: outcome.durationMs, message: outcome.message)
-    unittestEndTests()
-    testProtocolWriteAnswer(testProtocolResultDocument())
-    testProtocolEnd(testProtocolResultExit())
-
-  # The classic command line, answered by `std/unittest` itself.
-
-  proc classicParseArgs(args: openArray[string]) =
-    ## `parseProtocolArgs` over `args` rather than over the process's
-    ## arguments, for the classic command line a test-only build reads
-    ## after its main code. It mirrors `parseProtocolArgs`'s flag spellings
-    ## and precedence and is kept apart from it, which every test body
-    ## reaches through `fail` (see `TestProtocolOutcome`): a flag added
-    ## there has to be added here too.
-    protocolInitialized = true
-    protocolMode = pmDefault
-    var positionalFilters: seq[string] = @[]
-    var i = 0
-    while i < args.len:
-      let arg = args[i]
-      if arg == "--list":
-        protocolMode = pmList
-      elif arg == "--list-json":
-        protocolMode = pmListJson
-      elif arg == "--run":
-        if i == args.high:
-          protocolMode = pmError
-          protocolParseError = "unittest: --run requires a test name"
-        else:
-          inc i
-          protocolMode = pmRun
-          protocolRunName = args[i]
-      elif arg.startsWith("--run="):
-        protocolMode = pmRun
-        protocolRunName = arg.substr("--run=".len)
-      elif arg == "--catalog":
-        if i == args.high:
-          protocolMode = pmError
-          protocolParseError = "unittest: --catalog requires a file path"
-        else:
-          inc i
-          protocolMode = pmCatalog
-          protocolCatalogPath = args[i]
-      elif arg.startsWith("--catalog="):
-        protocolMode = pmCatalog
-        protocolCatalogPath = arg.substr("--catalog=".len)
-      elif not disabledParamFiltering:
-        positionalFilters.add(arg)
-      inc i
-    testsFilters.clear()
-    if protocolMode == pmRun:
-      testsFilters.incl(protocolRunName)
-      setProgramResult 1
-    elif protocolMode in {pmDefault, pmError}:
-      for filter in positionalFilters:
-        testsFilters.incl(filter)
-    if protocolMode == pmError:
-      setProgramResult 1
-    protocolResultFile = getEnv(nimTestResultFileEnv)
-
-  proc classicAnswer(args: openArray[string]): int =
-    ## The classic command line over the registered tests: they are listed
-    ## (`--list`, `--list-json`, `--catalog`) or run (filters, `--run`) in
-    ## the order they registered. Returns the program's exit code, which it
-    ## also sets.
-    classicParseArgs(args)
-    # Answered here, at its end, rather than from an exit procedure; a
-    # test run here that declares a nested test must not register one.
-    protocolExitProcAdded = true
-    ensureInitialized()
-    unittestListTests()
-    for i, entry in registeredTestEntries:
-      let m = entry.meta
-      registerProtocolTest(m.suiteName, m.testName, m.file, m.line, m.column,
-        m.bodyHash, m.group, m.threadsRequired, m.xfail, m.tags,
-        m.deterministic)
-      if shouldRunProtocolTest(m.suiteName, m.testName):
-        discard unittestRunTest(i)
-    unittestEndTests()
-    finishProtocol()
-    result = getProgramResult()
-
-  proc unittestAnswer*(args: openArray[string]): int =
-    ## `std/unittest`'s own answer over `args`, the program's arguments:
-    ##
-    ## * `--exec-protocol=test/1` first: answers `test/1` over the arguments
-    ##   after it, and ends the process itself with the exit code the answer
-    ##   gives (see "The `test/1` protocol"); it does not return.
-    ## * another `--exec-protocol=<id>` first: when the program's
-    ##   Executable Protocol Note, written by `std/unittest`, lists the id,
-    ##   another library of the program answers it, and this returns 0
-    ##   having run nothing; otherwise it exits with 64.
-    ## * anything else: the classic command line (filters, `--list`,
-    ##   `--list-json`, `--run`, `--catalog`) over the registered tests;
-    ##   returns the program's exit code.
-    ##
-    ## An owner that hands `std/unittest` the program's arguments takes the
-    ## tests first (`unittestTakeTests`) and then calls this.
-    if args.len > 0 and args[0].startsWith("--exec-protocol="):
-      let id = args[0].substr("--exec-protocol=".len)
-      if id == testProtocolId:
-        testProtocolAnswer(args.toOpenArray(1, args.high))
-      if id in unittestNoteIds:
-        return 0
-      testProtocolRefuse(testProtocolUsageExit, args[0] & ": this " &
-        "program answers " & (if unittestNoteIds.len > 0:
-          unittestNoteIds.join(", ") else: testProtocolId) &
-        " (its Executable Protocol Note)")
-    classicAnswer(args)
-
-  proc nimMainModuleCodeReturned() {.compilerproc.} =
-    ## Called by the compiled program when its main module's own code has
-    ## returned, before the program's global variables are destroyed (the
-    ## compiler calls a procedure of this name when the program defines
-    ## one). When no owner of the program's arguments took the registered
-    ## tests, `std/unittest` takes them and answers the program's arguments
-    ## itself (`unittestAnswer`). Not an exit procedure: those run after the
-    ## global variables are destroyed, and the tests read them.
-    if registeredTestsTaken:
-      return
-    discard unittestTakeTests("std/unittest")
-    discard unittestAnswer(commandLineParams())
