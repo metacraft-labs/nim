@@ -123,10 +123,11 @@
 ## -----------------------------
 ##
 ## In the three modes whose document goes to standard output — `--list`,
-## `--list-json` and `--catalog -` — the document is the ONLY thing there. The
-## program's own output, whether from a `suite` body, from a C library writing
-## to `stdout` directly, or from a child process that inherits the descriptor,
-## is redirected to standard error for the duration of the run.
+## `--list-json` and `--catalog -` — the document is the ONLY thing there from
+## the program's first `suite` or `test` on (see below for what comes before).
+## The program's own output, whether from a `suite` body, from a C library
+## writing to `stdout` directly, or from a child process that inherits the
+## descriptor, is redirected to standard error for the rest of the run.
 ##
 ## This is not tidiness. A `suite` body executes when the suite is declared,
 ## which is long before the document is written, so without the redirection an
@@ -138,6 +139,18 @@
 ## Nothing is discarded — the author's output still appears on standard error —
 ## and nothing is added to standard output. A consumer that merges the two
 ## streams itself (`prog --list >file 2>&1`) opts back into the ambiguity.
+##
+## Standard output is claimed when the program's first `suite` or `test`
+## runs, before its body, and not earlier: a program that imports this
+## module and never runs a `suite` or `test` reads no argument here and keeps
+## its standard output whatever its command line, and so does one whose
+## arguments belong to nim-entrypoints (see "Programs built with
+## nim-entrypoints"), whose `--list` is its own. Output written before the
+## first `suite` or `test` runs, by module code or by the initialization of
+## an imported module, therefore still reaches standard output. (A `check`
+## that fails outside any `test`, ahead of the first `suite` or `test`, is the
+## one thing that reads the flags earlier, as it always has; it claims no
+## standard output either.)
 ##
 ## `--catalog FILE` and `--run` are untouched, since neither writes a document
 ## to standard output; under `--run`, standard output belongs to the test.
@@ -548,11 +561,20 @@ when declared(stdout):
 #
 # No consumer can undo that, because nothing in the byte stream distinguishes
 # the noise from the name. The only component that knows a document-bearing
-# mode is active BEFORE user code runs, and that owns the descriptor, is this
-# module. So it takes the descriptor: at module initialization — which precedes
-# the body of every module that imports this one — the real standard output is
-# saved aside and the process's own file descriptor 1 is pointed at standard
-# error for the rest of the run. See `protocolClaimsStdout`.
+# mode is active BEFORE a suite body runs, and that owns the descriptor, is this
+# module. So it takes the descriptor: when the program's first `suite` or `test`
+# runs, before its body, the real standard output is saved aside and the
+# process's own file descriptor 1 is pointed at standard error for the rest of
+# the run. See `protocolClaimsStdout` and `claimStdoutOnce`.
+#
+# Not at module initialization, although that would be earlier: the flags are
+# this module's only once it runs a test. A program whose first argument is
+# not addressed to it, one whose arguments nim-entrypoints owns, and one that
+# imports this module and never runs a `suite` or `test` (a nim-entrypoints
+# program built for one test, say) answer `--list` themselves, on standard
+# output, and none of them may lose it to this module. Whether nim-entrypoints
+# owns the arguments is known only where a `suite` or `test` expands, in the
+# user's module, so that is the earliest point the decision can be made right.
 #
 # Consequences, all deliberate:
 #
@@ -588,8 +610,8 @@ when declared(stdout):
     ## descriptor 1 is pointed at standard error.
   var protocolStdoutRedirected = false
     ## Deliberately NOT a `threadvar`: the redirection is a property of the
-    ## process, done once by the thread that initializes this module, and every
-    ## other thread has to see it.
+    ## process, done once by the thread that runs the program's first `suite`
+    ## or `test` (`claimStdoutOnce`), and every other thread has to see it.
 
   proc protocolRedirectStdout() =
     ## Point descriptor 1 at standard error and keep the original for the
@@ -1083,10 +1105,10 @@ proc protocolClaimsStdout(): bool =
   ## Whether the command line selects a mode whose document is written to
   ## standard output, decided WITHOUT touching any protocol state.
   ##
-  ## This is the question `protocolRedirectStdout` has to answer at module
-  ## initialization, before the importing module's body — and therefore before
-  ## any `suite` body — has run. `parseProtocolArgs` cannot answer it there,
-  ## for two reasons that both come down to it running too early:
+  ## This is the question `protocolRedirectStdout` has to answer when the
+  ## first `suite` or `test` runs, before its body (`claimStdoutOnce`).
+  ## `parseProtocolArgs` cannot answer it there, for two reasons that both
+  ## come down to it running too early or in the wrong place:
   ##
   ## * `disableParamFiltering` is a runtime call the user makes from their own
   ##   module body, so a parse that ran before that body would decide the
@@ -1181,24 +1203,35 @@ else:
   template declareTestsEntry(at: untyped) =
     discard
 
-proc initProtocolStdout() =
-  ## Claim standard output for the document before the importing module's body
-  ## runs. This is the earliest moment this module gets control, and it precedes
-  ## every `suite` declaration in every module that imports it.
+var protocolStdoutDecided = false
+  ## Whether `claimStdoutOnce` has decided. Like `protocolStdoutRedirected`,
+  ## a property of the process, not of a thread.
+
+proc claimStdoutOnce(claim: bool) =
+  ## Called by the first `suite` or `test` that runs, before its body, and
+  ## by no other: claims standard output for the document when `claim` is
+  ## true and the command line selects a document-bearing mode
+  ## (`protocolClaimsStdout`). Later calls do nothing, so the first `suite`
+  ## or `test` decides for the whole run.
   ##
-  ## It does not precede the initialization of a module imported BEFORE
-  ## `unittest`; such a module's own start-up output still reaches standard
-  ## output. That window is far smaller than a suite body and closing it
-  ## entirely would need help from the compiler.
+  ## `claim` is false where nim-entrypoints owns the arguments: its `--list`
+  ## is its own and goes to standard output. Nothing here runs at module
+  ## initialization, so a program that never runs a `suite` or `test` reads
+  ## no argument here and keeps its standard output.
+  ##
+  ## Output written before the first `suite` or `test` runs (module code
+  ## ahead of it, or the initialization of an imported module) still reaches
+  ## standard output; the module documentation says so.
+  if protocolStdoutDecided:
+    return
+  protocolStdoutDecided = true
   when nimvm:
-    # A module used at compile time initializes inside the VM, which has no
-    # argument vector and no file descriptors.
+    # A suite run at compile time runs inside the VM, which has no argument
+    # vector and no file descriptors.
     discard
   else:
-    if protocolClaimsStdout():
+    if claim and protocolClaimsStdout():
       protocolRedirectStdout()
-
-initProtocolStdout()
 
 proc parseProtocolArgs() {.gcsafe.} =
   # Whether the flags parsed here put their document on standard output is
@@ -1436,6 +1469,11 @@ template entrypointsOwnArguments(visible: bool): bool =
 proc enterArguments(entrypointsOwn: bool; frameworkFilters: openArray[string]) =
   ## Called by every `suite` and `test` expansion, ahead of anything else.
   ##
+  ## The first call decides whether standard output is claimed for a
+  ## document (`claimStdoutOnce`): in a classic build unless nim-entrypoints
+  ## owns the arguments, and in a test-only build when the command line is
+  ## the classic one.
+  ##
   ## In a test-only build the first call has the tests entry read the
   ## program's arguments (it ends the process on arguments it refuses), and
   ## under `test/1 --list` silences the formatters: no test runs, and no
@@ -1450,9 +1488,12 @@ proc enterArguments(entrypointsOwn: bool; frameworkFilters: openArray[string]) =
   when unittestTestOnlyBuild:
     if not entrypointsArgumentsTaken:
       entrypointsArgumentsTaken = true
-      if unittestEntryBegin(testFailureMessage) == uemList:
+      let mode = unittestEntryBegin(testFailureMessage)
+      claimStdoutOnce(mode == uemClassic)
+      if mode == uemList:
         formatters = @[OutputFormatter()]
   else:
+    claimStdoutOnce(not entrypointsOwn)
     if not entrypointsOwn or entrypointsArgumentsTaken:
       return
     entrypointsArgumentsTaken = true

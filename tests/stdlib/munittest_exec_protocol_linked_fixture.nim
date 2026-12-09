@@ -9,6 +9,10 @@
 ## imported after `std/unittest` instead, and under
 ## `-d:fixtureOwnerAfterLastTest` after the last `suite` and `test`, where no
 ## `suite` or `test` expands after it.
+##
+## The program answers a `--list` of its own after its tests, on standard
+## output, as a nim-entrypoints program's `main:` may: in a classic build
+## `std/unittest` must leave that output where it is.
 
 when defined(fixtureLateOwner):
   import std/unittest
@@ -32,3 +36,9 @@ suite "linked":
 
 when defined(fixtureOwnerAfterLastTest):
   import munittest_exec_protocol_standin
+
+import std/cmdline
+
+for i in 1 .. paramCount():
+  if paramStr(i) == "--list":
+    echo "linked main listing"

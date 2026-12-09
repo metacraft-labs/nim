@@ -575,6 +575,34 @@ proc checkClassicBuild(nim, libDir, name, binary: string) =
   let filtered = run(binary, ["math::add"])
   doAssert markersRun(filtered) == @["math::add"], describe(filtered)
 
+proc checkNoTestRuns(nim, libDir: string) =
+  ## A program that imports `std/unittest` and runs no `suite` or `test`
+  ## reads no argument through it and keeps its standard output, whatever
+  ## its command line: standard output is claimed only by the first `suite`
+  ## or `test` that runs. Test-only (a nim-entrypoints program built for
+  ## one test whose `tests:` block is gone is one) and classic alike.
+  let dir = buildDir / "no_test_runs"
+  createDir(dir)
+  writeFile(dir / "no_test_runs.nim", "import std/unittest\n\n" &
+    "echo \"program output\"\n")
+  for (name, define) in [("no_test_runs_test_only", @["-d:entrypoint=tests"]),
+      ("no_test_runs_classic", newSeq[string]())]:
+    let binary = compileSource(nim, libDir, dir / "no_test_runs.nim", name,
+      define).exe
+    # No `suite` or `test`: no tests entry and no note.
+    checkNote(nim, libDir, binary, @[])
+    let resultFile = buildDir / (name & "-result.json")
+    for args in [@["--list"], @["--list-json"], @["--catalog", "-"],
+                 @["--exec-protocol=test/1", "--list"],
+                 @["--exec-protocol=test/2"], @["--entrypoint=tests"],
+                 @["--run"], @["--bogus"], @[]]:
+      let r = run(binary, args, [("NIMTEST_RESULT_FILE", resultFile)])
+      doAssert r.exitCode == 0, name & " " & $args & ": " & describe(r)
+      doAssert r.outp == "program output\n", name & " " & $args & ": " &
+        describe(r)
+      doAssert r.errp.len == 0, name & " " & $args & ": " & describe(r)
+      doAssert not fileExists(resultFile), $args & " wrote " & resultFile
+
 proc checkLinked(nim, libDir, binary: string) =
   # The stand-in owns the arguments: no note from std/unittest, no answer,
   # no claim on standard output, and its filters select the tests.
@@ -582,6 +610,26 @@ proc checkLinked(nim, libDir, binary: string) =
   let p = protocol(binary, ["--list"])
   doAssert not p.wrote, p.answer
   expectContains p.ran.outp, "linked suite body"
+  # A bare `--list`, or another classic document flag, is the program's own
+  # (its `main:` answers it): std/unittest claims no standard output for it,
+  # prints no classic document, and the program's own output stays there.
+  for args in [@["--list"], @["--list-json"], @["--catalog", "-"]]:
+    let own = run(binary, args)
+    doAssert own.exitCode == 0, $args & ": " & describe(own)
+    expectContains own.outp, "linked suite body"
+    doAssert markersRun(own) == @["linked::first", "linked::second"],
+      $args & ": " & describe(own)
+    # The classic documents: a `--list` line is a bare `suite::test`, which
+    # the markers only contain.
+    for stream in [own.outp, own.errp]:
+      for line in stream.splitLines:
+        doAssert line notin ["linked::first", "linked::second"],
+          $args & ": " & describe(own)
+      expectNotContains stream, "{\"tests\":"
+      expectNotContains stream, "{\"version\":"
+    if args == @["--list"]:
+      expectContains own.outp, "linked main listing"
+    expectNotContains own.errp, "linked"
   # A person's form, as nim-entrypoints takes it: the selector, then what
   # it hands the framework. `--list` is not read as a classic flag.
   let all = run(binary, ["--entrypoint=tests", "--list"],
@@ -952,6 +1000,12 @@ main:
   # hands the framework.
   let person = run(both.exe, ["--entrypoint=tests", "blk::one"])
   doAssert markersRun(person) == @["blk::one"], describe(person)
+  # A bare `--list` is the program's `main:`'s: its output stays on standard
+  # output, where std/unittest claims nothing.
+  let own = run(both.exe, ["--list"])
+  doAssert own.exitCode == 0, describe(own)
+  doAssert own.outp == "main\n", describe(own)
+  doAssert markersRun(own).len == 0, describe(own)
 
   # Built test-only, the fork's tests entry meets nim-entrypoints' entries:
   # the compile stops, whichever is imported first, also with
@@ -1097,11 +1151,17 @@ proc main() =
       let late = compileSource(nim, libDir, linked, name, defines,
         expectFailure = true)
       expectCombiningRefusal(late.output, standinBy)
-      # A classic build has nothing to refuse.
-      if define.len > 0:
+      # A classic build has nothing to refuse. Where the stand-in is
+      # imported after std/unittest but ahead of the first `suite`, it owns
+      # the arguments there as it does when imported first.
+      if define == "-d:fixtureLateOwner":
+        checkLinked(nim, libDir, compileSource(nim, libDir, linked,
+          name & "_classic", [define]).exe)
+      elif define.len > 0:
         checkNote(nim, libDir, compileSource(nim, libDir, linked,
           name & "_classic", [define]).exe, @[])
 
+    checkNoTestRuns(nim, libDir)
     checkCombining(nim, libDir)
     checkAdapterAlone(nim, libDir)
     checkVendoredCopy()
