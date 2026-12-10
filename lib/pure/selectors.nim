@@ -339,6 +339,11 @@ else:
         16_700_000
       elif defined(zephyr) or defined(freertos):
         FD_MAX
+      elif defined(emscripten):
+        # Emscripten has no per-process descriptor limit to ask for: its
+        # `getrlimit` is `__syscall_prlimit64`, which it does not support and
+        # warns about on standard error (a browser's `console.error`).
+        int(FD_SETSIZE)
       else:
         var fdLim: RLimit = default(RLimit)
         var res = int(getrlimit(RLIMIT_NOFILE, fdLim))

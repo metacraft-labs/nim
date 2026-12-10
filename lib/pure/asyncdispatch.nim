@@ -2084,6 +2084,10 @@ when defined(linux) or defined(windows) or defined(macosx) or defined(bsd) or
       result = 16_700_000
     elif defined(zephyr) or defined(freertos):
       result = FD_MAX
+    elif defined(emscripten):
+      # Emscripten has no per-process descriptor limit to ask for; see
+      # `selectors.maxDescriptors`.
+      result = int(FD_SETSIZE)
     else:
       var fdLim: RLimit = default(RLimit)
       if getrlimit(RLIMIT_NOFILE, fdLim) < 0:
