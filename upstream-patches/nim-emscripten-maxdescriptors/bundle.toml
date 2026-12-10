@@ -1,0 +1,19 @@
+# Fork-carried as metacraft-labs/nim `codetracer` 3ef8032a3; the stdlib change and
+# tests/stdlib/tselectors_emscripten.nim (+ its fixture) are identical to the fork commit.
+[upstream]
+repo = "nim-lang/Nim"
+base_branch = "devel"
+base_sha = "5857428b071640e8f716d5f68130cee02c57e34c"
+
+[fork]
+repo = "<your-gh-user>/Nim"
+
+[pr]
+branch = "fix-emscripten-maxdescriptors"
+title = "selectors, asyncdispatch: maxDescriptors under Emscripten makes no unsupported syscall"
+body = "PR.md"
+patches = ["fix.patch"]
+
+[review]
+# Identifiers of the private code base this fix came from.
+forbid = ['codetracer', 'reprobuild', 'gpu-server', 'high-mem-server', '/tmp/', '/home/', 'nimjs', 'agents-to-dev', 'WebAssembly panes']
