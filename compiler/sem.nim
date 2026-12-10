@@ -490,73 +490,70 @@ proc semAfterMacroCall(c: PContext, call, macroResult: PNode,
     # echo c.module.owner.name.s
     let nimcache = getNimcacheDir(c.config)
     # echo "nimcache: ", nimcache
-    if "/.cache/nim/" in nimcache.string:
-      echo "[warn]: ignoring ", nimcache.string
-    else:
-      createDir(nimcache)
-      let filename = nimcache / RelativeFile("expanded.nim")
-      if c.config.macroSourcemap.isNil:
-        if not fileExists(filename):
-          writeFile(filename, "")
-        c.config.macroSourcemap = MacroSourcemap(
-          source: "",
-          startLine: 1,
-          fileIndex: c.config.fileInfoIdx(filename),
-          expandedFilename: filename.string)
-      # c.config.macroSourcemap.expandedFilename = filename.string
-      # c.config.macroSourceMap.files
-      # var sourcemap = c.config.macroSourcemap
-      # file id => the same, expansion id => the def/name/info, from locations file_line_expanded
-      # or locations => expansion_id
-      c.config.macroSourcemap.startLine += 1
+    createDir(nimcache)
+    let filename = nimcache / RelativeFile("expanded.nim")
+    if c.config.macroSourcemap.isNil:
+      if not fileExists(filename):
+        writeFile(filename, "")
+      c.config.macroSourcemap = MacroSourcemap(
+        source: "",
+        startLine: 1,
+        fileIndex: c.config.fileInfoIdx(filename),
+        expandedFilename: filename.string)
+    # c.config.macroSourcemap.expandedFilename = filename.string
+    # c.config.macroSourceMap.files
+    # var sourcemap = c.config.macroSourcemap
+    # file id => the same, expansion id => the def/name/info, from locations file_line_expanded
+    # or locations => expansion_id
+    c.config.macroSourcemap.startLine += 1
 
-      # var topLevel = ("TODO", -1)
-      # if call.info.fileIndex != c.config.macroSourceMap.fileIndex:
-        # macro site not in expanded.nim: this ins top level
-        # topLevel = (toMsgFilename(c.config, ))
-      c.config.macroSourcemap.expansions.add(Expansion(
-        path: $filename,
-        firstLine: c.config.macroSourcemap.startLine.int - 1,
-        lastLine: -1,
-        # §2-M1: site/definition are now (file, line, col) triples.
-        # §2-M3: also carry the raw `FileIndex` so the renderer can
-        # detect "site is inside expanded.nim" without depending on
-        # how `toMsgFilename` formatted the path.
-        site: (toMsgFilename(c.config, call.info), call.info.line.int, call.info.col.int, call.info.fileIndex),
-        definition: (toMsgFilename(c.config, s.info), s.info.line.int, s.info.col.int, s.info.fileIndex),
-        name: s.name.s,
-        fromMacro: s.ast.kind == nkMacroDef))
+    # var topLevel = ("TODO", -1)
+    # if call.info.fileIndex != c.config.macroSourceMap.fileIndex:
+      # macro site not in expanded.nim: this ins top level
+      # topLevel = (toMsgFilename(c.config, ))
+    c.config.macroSourcemap.expansions.add(Expansion(
+      path: $filename,
+      firstLine: c.config.macroSourcemap.startLine.int - 1,
+      lastLine: -1,
+      # §2-M1: site/definition are now (file, line, col) triples.
+      # §2-M3: also carry the raw `FileIndex` so the renderer can
+      # detect "site is inside expanded.nim" without depending on
+      # how `toMsgFilename` formatted the path.
+      site: (toMsgFilename(c.config, call.info), call.info.line.int, call.info.col.int, call.info.fileIndex),
+      definition: (toMsgFilename(c.config, s.info), s.info.line.int, s.info.col.int, s.info.fileIndex),
+      name: s.name.s,
+      fromMacro: s.ast.kind == nkMacroDef))
 
-      let definitionPath = toMsgFilename(c.config, s.info)
-      if not c.config.macroSourcemap.definitionLocations.hasKey(definitionPath):
-        c.config.macroSourcemap.definitionLocations[definitionPath] = initHashSet[int]()
-      # TODO s last : maybe ^1 ^1 etc
-      # if s.ast.kind == nkMacroDef:
-       # echo renderTree(s.ast)
-      let lastChild = lastNodeChild(getBody(c.graph, s))
-      # echo "definitions ", definitionPath, " ", s.info.line.int, " ", lastChild.info.line.int
-      for definitionLine in s.info.line.int .. lastChild.info.line.int:
-        c.config.macroSourcemap.definitionLocations[definitionPath].incl(definitionLine)
+    let definitionPath = toMsgFilename(c.config, s.info)
+    if not c.config.macroSourcemap.definitionLocations.hasKey(definitionPath):
+      c.config.macroSourcemap.definitionLocations[definitionPath] = initHashSet[int]()
+    # TODO s last : maybe ^1 ^1 etc
+    # if s.ast.kind == nkMacroDef:
+     # echo renderTree(s.ast)
+    let lastChild = lastNodeChild(getBody(c.graph, s))
+    # echo "definitions ", definitionPath, " ", s.info.line.int, " ", lastChild.info.line.int
+    for definitionLine in s.info.line.int .. lastChild.info.line.int:
+      c.config.macroSourcemap.definitionLocations[definitionPath].incl(definitionLine)
 
-      # edit: this was the initial idea, but we use different logic now:
-      # only point to actual not in definitions paths in top level (?)
-      # TODO: only non-def paths
-      # nkMacroDef : no top level lines, because we get a location for the macro definition code nodes
-      # nkTemplateDef: top level lines
+    # edit: this was the initial idea, but we use different logic now:
+    # only point to actual not in definitions paths in top level (?)
+    # TODO: only non-def paths
+    # nkMacroDef : no top level lines, because we get a location for the macro definition code nodes
+    # nkTemplateDef: top level lines
 
-      # echo s.ast.renderTree, " ", s.ast.kind #echo macroResult.renderTree
-      var macroSource = renderTree(macroResult, {renderMacroSourcemap}, c.config)
-      if macroSource.len > 0:
-        macroSource = macroSource[0 .. ^1] # \n
-        # if macroSource[0] == '\n':
-          # macroSource = macroSource[1 .. ^1]
-      macroSource = "# " & s.name.s & " expansion in " & c.p.owner.name.s & " internal line " & $c.config.macroSourcemap.startLine & "\n" & macroSource
-      macroSource.add(repeat("\n", 4))
-      c.config.macroSourcemap.source.add(macroSource)
-      c.config.macroSourcemap.startLine += count(macroSource, Newlines).uint32 - 1
-      c.config.macroSourcemap.expansionId += 1
-      c.config.macroSourcemap.expansions[^1].lastLine = c.config.macroSourcemap.startLine.int - 4
-      # echo macroSource
+    # echo s.ast.renderTree, " ", s.ast.kind #echo macroResult.renderTree
+    var macroSource = renderTree(macroResult, {renderMacroSourcemap}, c.config)
+    if macroSource.len > 0:
+      macroSource = macroSource[0 .. ^1] # \n
+      # if macroSource[0] == '\n':
+        # macroSource = macroSource[1 .. ^1]
+    macroSource = "# " & s.name.s & " expansion in " & c.p.owner.name.s & " internal line " & $c.config.macroSourcemap.startLine & "\n" & macroSource
+    macroSource.add(repeat("\n", 4))
+    c.config.macroSourcemap.source.add(macroSource)
+    c.config.macroSourcemap.startLine += count(macroSource, Newlines).uint32 - 1
+    c.config.macroSourcemap.expansionId += 1
+    c.config.macroSourcemap.expansions[^1].lastLine = c.config.macroSourcemap.startLine.int - 4
+    # echo macroSource
 
   if s.typ.returnType == nil:
     result = semStmt(c, result, flags)
