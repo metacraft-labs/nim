@@ -5,8 +5,12 @@
 ## compiler's parse AST.
 ##
 ## The property under test: for every expression in the Nim source,
-## the `.map` sidecar contains at least one mapping segment whose
-## Nim-side `(origLine, origCol)` matches the expression's position.
+## the `.map` sidecar contains at least one mapping segment that covers
+## the expression's position. V3 segments are points, so a segment
+## covers its own Nim position and the positions after it on the same
+## Nim line, up to the next segment of that line: an expression is
+## covered iff a segment of its line lies at or before its column
+## (`isCovered`).
 ## This is the bidirectional dual of the "go-to-definition" pattern
 ## in `tests/nimsuggest/tdef*.nim` — same cursor-position-based
 ## assertion shape, different oracle (the V3 mappings instead of
@@ -365,12 +369,9 @@ proc collectAllMaps(mapDir: string;
 
 type
   CoverageIndex = object
-    ## Per-Nim-line set of `origCol` values present in the aggregated
-    ## map. M2's emit granularity is mostly per-line (every `genLineDir`
-    ## records one segment near the statement's start column), so the
-    ## practical coverage check is "is there ANY segment on this Nim
-    ## line?". Per-column matching is supported via `byLine[line]`'s
-    ## seq when an expression-level emit landed at the exact column.
+    ## Per-Nim-line `origCol` values of the aggregated map's segments.
+    ## `isCovered` needs the columns, not only the line: a segment says
+    ## nothing about the positions before it on its line.
     byLine: Table[int, seq[int]]
 
 proc buildIndex(segments: seq[V3Segment]): CoverageIndex =
@@ -383,13 +384,18 @@ proc buildIndex(segments: seq[V3Segment]): CoverageIndex =
     result.byLine[nimLine].add s.origCol
 
 proc isCovered(idx: CoverageIndex; line, col: int): bool =
-  ## A position `(line, col)` is covered iff the index has any segment
-  ## on the same Nim line. This is line-granular coverage, matching
-  ## M2's emit reality (mostly one segment per Nim statement); a more
-  ## strict per-column check would require expression-level
-  ## migrations at every cgen emit site, which M3 explores.
+  ## Source Map V3 segments are points: a segment covers its own Nim
+  ## position and the positions after it on the same Nim line, up to
+  ## the next segment of a different position on that line. So
+  ## `(line, col)` is covered iff a segment of `line` lies at or before
+  ## `col`; the nearest such segment is the one covering it, and no
+  ## segment of another position lies between the two. A segment later
+  ## on the line covers nothing before it, and the segments of other
+  ## lines cover nothing on this one.
   if line notin idx.byLine: return false
-  result = idx.byLine[line].len > 0
+  for segCol in idx.byLine[line]:
+    if segCol <= col: return true
+  result = false
 
 proc verifyCoverage*(srcFile, mapDir: string;
                      strictness: string = "strict"): CoverageResult =
