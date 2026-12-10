@@ -1,0 +1,28 @@
+# Fork-carried as part of metacraft-labs/nim 259a2595d, which also moves
+# the workingDir chdir into the child. Only the poDaemon setpgid half is sent
+# here: the workingDir change is a separate concern. Upstream devel already
+# uses posix_spawn on Linux (440b55a44, #25206, first in v2.4.0), so this
+# fixes the fork path only (-d:useFork, or -d:useClone on Linux). The test is
+# red at base_sha under -d:useFork and green with fix.patch; the default
+# (spawn) matrix entry is green at both.
+# Internal note, kept out of PR.md because 'reprobuild' is a forbidden
+# identifier there: reprobuild's poDaemon comments rely on this fix, which it
+# gets from the fork (it builds with metacraft-labs/nim 7f04ee8e, which
+# carries 259a2595d); codetracer's pinned fork 1812157695c0 does not.
+[upstream]
+repo = "nim-lang/Nim"
+base_branch = "devel"
+base_sha = "5857428b071640e8f716d5f68130cee02c57e34c"
+
+[fork]
+repo = "<your-gh-user>/Nim"
+
+[pr]
+branch = "fix-podaemon-fork-path-process-group"
+title = "osproc: give a poDaemon child its own process group on the fork path"
+body = "PR.md"
+patches = ["fix.patch"]
+
+[review]
+# Identifiers of the private code base this fix came from.
+forbid = ['codetracer', 'reprobuild', 'gpu-server', 'high-mem-server', 'agent-harbor', 'native_test_host', 'nimjs', '/tmp/', '/home/', 'agents-to-dev']

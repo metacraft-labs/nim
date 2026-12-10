@@ -1,0 +1,82 @@
+From 66e7053cf4c6ce1539881cfc7bc6d1e28a2745df Mon Sep 17 00:00:00 2001
+From: Zahary Karadjov <zahary@metacraft-labs.com>
+Date: Thu, 10 Dec 2026 18:02:04 +0200
+Subject: [PATCH] osproc: give a poDaemon child its own process group on the
+ fork path
+
+startProcess honours poDaemon on the posix_spawn path with
+POSIX_SPAWN_SETPGROUP, so the child leads a process group of its own and
+the caller can signal everything it starts as one group. The fork path
+(-d:useFork, or -d:useClone on Linux) never set a group: the child stayed
+in the parent's group, and a group-wide kill that the spawn path makes
+possible silently reached nothing there.
+
+The fork path's child now calls setpgid(0, 0) for poDaemon, before exec,
+as the spawn path does.
+
+tests/osproc/tdaemon_process_group.nim checks, on both paths, that a
+poDaemon child leads its own group and that a child started without it
+stays in the parent's group.
+
+Signed-off-by: Zahary Karadjov <zahary@metacraft-labs.com>
+---
+ lib/pure/osproc.nim                    |  7 +++++++
+ tests/osproc/tdaemon_process_group.nim | 28 ++++++++++++++++++++++++++
+ 2 files changed, 35 insertions(+)
+ create mode 100644 tests/osproc/tdaemon_process_group.nim
+
+diff --git a/lib/pure/osproc.nim b/lib/pure/osproc.nim
+index 48b92e352..3d7a3f696 100644
+--- a/lib/pure/osproc.nim
++++ b/lib/pure/osproc.nim
+@@ -1187,6 +1187,13 @@ elif not defined(useNimRtl):
+         if chdir(data.workingDir) < 0:
+           startProcessFail(data)
+ 
++      # `poDaemon` gives the child a process group of its own, as the
++      # posix_spawn path does with POSIX_SPAWN_SETPGROUP.
++      when not defined(nuttx):
++        if poDaemon in data.options:
++          if setpgid(0, 0) < 0:
++            startProcessFail(data)
++
+       discard close(data.pErrorPipe[readIdx])
+       discard fcntl(data.pErrorPipe[writeIdx], F_SETFD, FD_CLOEXEC)
+ 
+diff --git a/tests/osproc/tdaemon_process_group.nim b/tests/osproc/tdaemon_process_group.nim
+new file mode 100644
+index 000000000..ae09e4e60
+--- /dev/null
++++ b/tests/osproc/tdaemon_process_group.nim
+@@ -0,0 +1,28 @@
++discard """
++  matrix: "; -d:useFork"
++  targets: "c"
++"""
++
++# `poDaemon` starts the child in a process group of its own on both POSIX
++# start paths: posix_spawn (POSIX_SPAWN_SETPGROUP) and the fork path
++# (`-d:useFork`), so the group can be signalled as a whole.
++
++when defined(posix):
++  import std/[osproc, posix]
++
++  block:
++    let p = startProcess("sleep", args = ["5"], options = {poUsePath, poDaemon})
++    let pid = Pid(p.processID)
++    doAssert getpgid(pid) == pid, "the child does not lead its own process group"
++    doAssert getpgid(pid) != getpgrp(), "the child shares the parent's process group"
++    p.terminate()
++    discard p.waitForExit()
++    p.close()
++
++  block:
++    # Without poDaemon the child stays in the parent's group.
++    let p = startProcess("sleep", args = ["5"], options = {poUsePath})
++    doAssert getpgid(Pid(p.processID)) == getpgrp()
++    p.terminate()
++    discard p.waitForExit()
++    p.close()
+-- 
+2.54.0
+
