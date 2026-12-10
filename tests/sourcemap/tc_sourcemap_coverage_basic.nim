@@ -58,7 +58,7 @@ proc main() =
     "No V3 `.map` sidecars in " & nimcache & "; build dir:\n" &
       toSeq(walkDirRec(buildDir)).join("\n")
 
-  let cov = verifyCoverage(srcFile, nimcache, strictness = "warn")
+  let cov = verifyCoverage(srcFile, nimcache, strictness = "strict")
 
   echo "[basic-coverage] total expressions: ", cov.total
   echo "[basic-coverage] covered:           ", cov.covered
@@ -69,11 +69,15 @@ proc main() =
   if cov.uncovered > 0:
     cov.reportMissing(20)
 
-  # On this curated tiny program the marker design must give us
-  # solid line-level coverage. We assert ≥ 90% as the M1 floor —
-  # this is a sanity check, not a stress measurement.
-  doAssert cov.coveragePercent >= 90.0,
-    "basic coverage below threshold: " & $cov.coveragePercent & "%"
+  # Every expression of this small program must be covered: one
+  # uncovered position fails the test. An empty denominator would make
+  # the check pass vacuously, so it fails the test too.
+  doAssert cov.total > 0,
+    "no expression positions were collected from " & srcFile
+  doAssert cov.ok,
+    "basic coverage below 100%: " & $cov.uncovered & " of " & $cov.total &
+      " expressions uncovered (" &
+      formatFloat(cov.coveragePercent, ffDecimal, 2) & "%)"
 
   echo "Basic sourcemap coverage test passed"
 
