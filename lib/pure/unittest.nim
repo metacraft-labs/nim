@@ -163,8 +163,9 @@
 ## `--entrypoint <name>`, nim-entrypoints' entry selector), the command line
 ## is not the one above: none of the flags above is read, positional
 ## arguments are not test filters, `NIMTEST_RESULT_FILE` is not read, and
-## standard output is not claimed. In a test-only build (below) the tests
-## entry reads it. A program built with nim-entrypoints hands its tests the
+## standard output is not claimed. A test-only build of the program's tests
+## reads it through its adapter (see "Test-only builds"). A program built
+## with nim-entrypoints hands its tests the
 ## filters nim-entrypoints gives them (see "Programs built with
 ## nim-entrypoints").
 ##
@@ -194,135 +195,26 @@
 ## `testEnded` receives each test's status, and `skipReason` gives the
 ## reason a skipped test passed to `skip`.
 ##
-## The `test/1` protocol
-## ---------------------
+## Test-only builds
+## ----------------
 ##
-## A test-only program answers the `test/1` protocol of the Executable
-## Protocol Note (https://github.com/metacraft-labs/nim-exec-protocols): a
-## runner learns from the program's file, without running it, that the
-## program lists and runs its tests on request, and then calls it as
-##
-##   ```cmd
-##   prog --exec-protocol=test/1 --out=PATH [--run-id=ID] [--slot=N] [--list | --run-exact=TEST...]
-##   ```
-##
-## A program is test-only when it is compiled with `-d:entrypoint=tests`, the
-## build that holds a program's tests and nothing else (the name comes from
-## nim-entrypoints, https://github.com/metacraft-labs/nim-entrypoints). The
-## mode is decided when the program is compiled, never from its arguments:
-##
-## * **Test-only** (`-d:entrypoint=tests` exactly, on a backend with an
-##   argument vector, that is not the JavaScript backend or NimScript, and
-##   not under `-d:testutils_test_build`). The program is a test program and
-##   nothing else: `std/unittest` owns its arguments, answers `test/1`, and
-##   runs each test where the program declares it, as a classic build does,
-##   skipping the tests a `test/1` invocation does not select. Module code
-##   and a suite's own code run once, where they stand. Without
-##   `--exec-protocol=` as the first argument the arguments are the classic
-##   command line above, for a person. `std/unittest` then declares the
-##   constant `unittestTestOnly`, so a library that wraps `suite` and `test`
-##   can tell this build apart (`declared(unittestTestOnly)`).
-## * **Classic** (every other build, `-d:entrypoint=main,tests` included). No
-##   note and no protocol: the arguments are the classic command line, and
-##   nothing of the tests entry is compiled.
-##
-## The arguments after `--exec-protocol=test/1` come in any order:
-##
-## ==================== =========================================================
-## argument             effect
-## ==================== =========================================================
-## `--out=PATH`         required: the answer file. It is written once, whole (a
-##                      temporary file next to it, renamed onto it), or not at
-##                      all.
-## `--list`             write the tests (`test-list/1`) and run none
-## `--run-exact=TEST`   run the test `TEST` names; repeatable. Without `--list`
-##                      or `--run-exact` every test runs.
-## `--run-id=ID`        the runner's id for the run (or `EXEC_PROTOCOL_RUN_ID`)
-## `--slot=N`           the slot the process runs in, a decimal integer from 0
-##                      (or `EXEC_PROTOCOL_SLOT`)
-## ==================== =========================================================
-##
-## Anything else (no `--out`, another argument, `--list` with `--run-exact`, a
-## run id or slot that is not one) exits with 64 before any test runs, and so
-## does another `--exec-protocol=<id>`: the program answers `test/1` alone. A
-## test-only program has no entry selector, so `--entrypoint[=<name>]` as the
-## first argument exits with 64 too. The arguments are read when the
-## program's first `suite` or `test` runs, so module code ahead of it has run
-## by then. The argument wins over the environment variable, which is then
-## not read; both variables are removed from the environment, so a program a
-## test starts does not inherit them, and a test reads the values with
-## `unittestRunId` and `unittestSlot`. Standard output and standard error
-## belong to the tests: nothing is redirected, and `NIMTEST_RESULT_FILE` is
-## not read.
-##
-## **Names.** Every test has three spellings, all of them in the listing: its
-## qualified name `<package>::<module>::<suite>::<name>` (one suite part for
-## each enclosing suite, outermost first; none outside a suite), its short
-## name `<name>`, and its id `#<n>`, its place in the listing (`#1` first).
-## The package is the Nimble package that holds the module that declares the
-## test: the nearest directory above the module's file that holds a
-## `.nimble` file, else one that holds a reprobuild `repro.nim`
-## (`package <name>:`), else the program's own name. The module is the file's
-## path below that directory, without `.nim` and without the package's
-## `srcDir`, `/` between directories. Both are taken when the module is
-## compiled; the suites and the name are the strings the program passes to
-## `suite` and `test`. Two tests may have the same short name, or even the
-## same qualified name. `--run-exact=TEST` reads `TEST` as an id when it is
-## `#` and digits, else as a qualified name when it holds `::`, else as a
-## short name, and it must name exactly one test.
-##
-## **Running.** A test runs where the program declares it, so a batch of
-## `--run-exact` runs its tests in the order the program declares them, each
-## once however often it is named, and the results are listed in the order
-## the tests ran. A test that is not selected is skipped where it is
-## declared, with its `setup` and `teardown`, and is not reported; `--list`
-## selects none, so it runs the program's code with every test skipped. The
-## program's tests are known only once its code has run, so a name that turns
-## out to name no test, or several, is refused (exit 64, naming each
-## candidate's qualified name and id on standard error, no answer) when the
-## program ends: a test another name selected may have run by then. A test
-## declared inside another test's body is part of that test: it is not
-## listed, has no id, and its failure fails the enclosing test.
-##
-## **Answers.** `--list` writes
-## `{"schema":"test-list/1","tests":[{"name":..,"qualified":..,"id":"#1"},...]}`
-## and exits with 0. A run writes, for the tests that ran,
-## `{"schema":"test-result/1","tests":[{"name":..,"qualified":..,"id":..,
-## "status":"pass","durationMs":3},...]}`, `status` being `pass`, `fail` or
-## `skip` and `message` the failure (the checkpoints and the exception) or the
-## reason for a skip, and then ends the process itself, with exit code 1 when
-## a test failed, else 0, so the code and the document agree. The document is
-## written when the program ends, from an exit procedure registered when the
-## arguments are read, and the process then ends at once. Exit procedures run
-## in the reverse order of their registration, so those registered later (by
-## the test module's own code, say) run before the document is written, and
-## those registered earlier do not run; none of them can change the exit
-## code. A test that ends the process (`quit`, `abortOnError`) is written as
-## `fail` and the exit code is 1. A test name with an empty part, a line break
-## or a NUL cannot be listed or reported: the program exits with 70 and writes
-## nothing. An answer file that cannot be written is named on standard error,
-## with exit code 70.
-##
-## **The note, and one entry point.** Where the program's first `suite` or
-## `test` expands, `std/unittest` declares the program's tests entry and
-## writes the program's Executable Protocol Note, listing `test/1`, through
-## the copy of nim-exec-protocols under the distribution's
-## `dist/nim-exec-protocols`. A module that imports `std/unittest` only for
-## `check` or `expect` declares nothing. The tests entry states that it
-## cannot be combined with any other entry point in one executable, and
-## nim-exec-protocols' registry, which every library that puts an entry
-## point in the program shares, stops the compile when another is declared:
-## nim-entrypoints' entries, or the program's own command line as a
-## command-line library declares it. The compile stops at whichever of the
-## two declarations comes second, and the message names both. Keep such
-## tests in a test program of their own, or build a nim-entrypoints program
-## with `main` and `tests` (`-d:entrypoint=main,tests`), where `std/unittest`
-## is classic.
+## `unittest` has no test-only mode of its own: it writes no Executable
+## Protocol Note and answers no protocol. A test-only build of a program's
+## tests, one that lists its tests and runs any of them on request through
+## the Executable Protocol Note's `test/2` protocol, is made by an adapter
+## outside the standard library, the module `unittest_entry` of the package
+## nim-unittest-entry (https://github.com/metacraft-labs/nim-unittest-entry).
+## A runner adds it with `--import:unittest_entry` together with
+## `-d:entrypoint=tests`, and the test files change nothing. The adapter
+## takes the command line through `disableParamFiltering`, follows the tests
+## through an `OutputFormatter` and reads a skip's reason with `skipReason`
+## (see "Handing the command line to another parser"). Built with
+## `-d:entrypoint=tests` alone, a program is an ordinary one, as above.
 ##
 ## Programs built with nim-entrypoints
 ## -----------------------------------
 ##
-## In a classic build of a program that uses nim-entrypoints (its `entryArgs`
+## In a program that uses nim-entrypoints (its `entryArgs`
 ## and `parseSelector`, or the `frameworkArgs` and `testsSelected` of its
 ## tests entry, are visible where `suite` and `test` expand),
 ## nim-entrypoints owns the arguments: `std/unittest` reads no argument and
@@ -1207,56 +1099,6 @@ proc protocolClaimsStdout(): bool =
         result = arg.substr("--catalog=".len) == "-"
       inc i
 
-# ---------------------------------------------------------------------------
-# The build's mode, decided when the program is compiled
-# ---------------------------------------------------------------------------
-#
-# See "The `test/1` protocol" in the module documentation. Only a test-only
-# build imports the module that defines the program's tests entry, and with
-# it the vendored nim-exec-protocols modules, so every other program compiles
-# what it compiled before, and needs nothing from the distribution's `dist/`
-# directory.
-
-const unittestEntrypointDefine {.strdefine: "entrypoint".} = ""
-  ## nim-entrypoints' `-d:entrypoint=<name>[,<name>...]`: the entries the
-  ## build holds. A build whose only entry is `tests` is test-only.
-
-proc unittestIsTestsOnly(define: string): bool {.compileTime.} =
-  ## Whether the comma-separated entry list `define` names `tests` and
-  ## nothing else.
-  var names: seq[string] = @[]
-  for part in define.split(','):
-    let name = part.strip()
-    if name.len > 0 and name notin names:
-      names.add name
-  names == @["tests"]
-
-const unittestTestOnlyBuild = unittestIsTestsOnly(unittestEntrypointDefine) and
-    not defined(testutils_test_build) and not defined(js) and
-    not defined(nimscript)
-  ## A test-only build, which answers `test/1`. Not under
-  ## `-d:testutils_test_build`: nim-testutils' runner drives such a binary
-  ## through the classic command line. Not on the JavaScript backend or in
-  ## NimScript, which have no argument vector to answer on (see "Backends").
-
-when unittestTestOnlyBuild:
-  # The tests entry: the only place that names the module.
-  import std/private/unittestentry
-
-  const unittestTestOnly* = true
-    ## Declared only in a test-only build (`-d:entrypoint=tests`), where this
-    ## module defines the program's tests entry and answers `test/1`; a
-    ## library that wraps `suite` and `test` tells the two kinds of build
-    ## apart with `declared(unittestTestOnly)`. See "The `test/1` protocol".
-
-  template declareTestsEntry(at: untyped) =
-    ## Declares the program's tests entry where a `suite` or `test` expands
-    ## (and, the first time, writes the program's note there).
-    unittestEntryDeclare(at)
-else:
-  template declareTestsEntry(at: untyped) =
-    discard
-
 var protocolStdoutDecided = false
   ## Whether `claimStdoutOnce` has decided. Like `protocolStdoutRedirected`,
   ## a property of the process, not of a thread.
@@ -1301,9 +1143,10 @@ proc parseProtocolArgs() {.gcsafe.} =
     if firstArgumentIsForAnother():
       # The command line is a protocol's or an entry selector's: none of the
       # flags below is read, and `NIMTEST_RESULT_FILE` is not either. In a
-      # test-only build the tests entry reads it; in a classic build without
-      # nim-entrypoints the first `suite` or `test` refuses it
-      # (`refuseNotAddressed`); under nim-entrypoints no test runs from here.
+      # program without nim-entrypoints the first `suite` or `test` refuses
+      # it (`refuseNotAddressed`), unless filtering was disabled and the
+      # arguments handed over (`disableParamFiltering`); under
+      # nim-entrypoints no test runs from here.
       protocolMode = pmNotAddressed
       return
     var positionalFilters: seq[string] = @[]
@@ -1479,39 +1322,15 @@ proc shouldRunProtocolTest(currentSuiteName, testName: string): bool =
     result = shouldRun(currentSuiteName, testName)
 
 # ---------------------------------------------------------------------------
-# The tests entry of a test-only build, and the arguments under nim-entrypoints
+# The arguments under nim-entrypoints, and a command line for another program
 # ---------------------------------------------------------------------------
 #
-# See "The `test/1` protocol" in the module documentation. In a test-only
-# build `std/private/unittestentry` reads the arguments, selects the tests
-# and writes the answer; the procedures below hand it what it needs, and in
-# every other build they do nothing. None of it is reached from a test body:
-# it runs from the `suite` and `test` expansions and from an exit procedure,
-# so it leaves every `bodyHash` as it was.
+# None of it is reached from a test body: it runs from the `suite` and
+# `test` expansions, so it leaves every `bodyHash` as it was.
 
 var
   entrypointsArgumentsTaken {.threadvar.}: bool
     ## nim-entrypoints' arguments were taken (`enterArguments`).
-
-proc unittestRunId*(): string =
-  ## The run id a runner gave a `test/1` run (`--run-id=<id>`, else
-  ## `EXEC_PROTOCOL_RUN_ID`), or "" when it gave none or the program was not
-  ## run through the protocol. See "The `test/1` protocol".
-  when unittestTestOnlyBuild: unittestEntryRunId() else: ""
-
-proc unittestSlot*(): int =
-  ## The slot a runner gave a `test/1` run (`--slot=<n>`, else
-  ## `EXEC_PROTOCOL_SLOT`), or -1 when it gave none or the program was not
-  ## run through the protocol.
-  when unittestTestOnlyBuild: unittestEntrySlot() else: -1
-
-proc testFailureMessage(): string {.gcsafe.} =
-  ## A failed test's `test/1` message: its checkpoints and the exception
-  ## that ended it, one per line.
-  var lines = protocolFailureCheckpoints
-  if protocolException.len > 0:
-    lines.add protocolException
-  lines.join("\n")
 
 const notAddressedExitCode = 64
   ## `EX_USAGE` (`sysexits.h`): the exit code of a classic program given a
@@ -1526,7 +1345,7 @@ when declared(paramCount) and declared(stderr) and not defined(js):
       header: "<unistd.h>", noreturn.}
 
 proc refuseNotAddressed() =
-  ## In a classic build without nim-entrypoints, when the first argument is
+  ## In a program without nim-entrypoints, when the first argument is
   ## `--exec-protocol=<id>` or `--entrypoint[=<name>]` (also
   ## `--entrypoint <name>`, `firstArgumentIsForAnother`): such a command
   ## line is addressed to a test-only build, which this program is not. It
@@ -1560,103 +1379,48 @@ template entrypointsOwnArguments(visible: bool): bool =
   ## `visible` there, or its tests entry's `frameworkArgs` and
   ## `testsSelected` are (a module that writes a `tests:` block may import
   ## that entry alone, which does not re-export the selector). It is a
-  ## `declared` check the dirty templates make in the user's module. Never
-  ## in a test-only build, whose arguments are the tests entry's.
-  visible and not unittestTestOnlyBuild
+  ## `declared` check the dirty templates make in the user's module.
+  visible
 
 proc enterArguments(entrypointsOwn: bool; frameworkFilters: openArray[string]) =
   ## Called by every `suite` and `test` expansion, ahead of anything else.
   ##
   ## The first call decides whether standard output is claimed for a
-  ## document (`claimStdoutOnce`): in a classic build unless nim-entrypoints
-  ## owns the arguments, and in a test-only build when the command line is
-  ## the classic one.
+  ## document (`claimStdoutOnce`): unless nim-entrypoints owns the
+  ## arguments.
   ##
-  ## In a test-only build the first call has the tests entry read the
-  ## program's arguments (it ends the process on arguments it refuses), and
-  ## under `test/1 --list` silences the formatters: no test runs, and no
-  ## suite announces itself.
+  ## A command line for a protocol or an entry selector, in a program
+  ## without nim-entrypoints, is refused here (`refuseNotAddressed`).
   ##
-  ## Otherwise, under nim-entrypoints (`entrypointsOwn`) this module reads no
-  ## argument: the first expansion drops what a classic parse may already
-  ## have taken (only a failing `check` at module level, ahead of the first
-  ## `suite` or `test`, can have caused one) and takes `frameworkFilters`,
-  ## the filters nim-entrypoints hands a test framework, as its test
-  ## filters.
-  when unittestTestOnlyBuild:
-    if not entrypointsArgumentsTaken:
-      entrypointsArgumentsTaken = true
-      let mode = unittestEntryBegin(testFailureMessage)
-      claimStdoutOnce(mode == uemClassic)
-      if mode == uemList:
-        formatters = @[OutputFormatter()]
-  else:
-    # A command line for a protocol or an entry selector reaches a classic
-    # build without nim-entrypoints: refuse it before any test runs. Not
-    # once nim-entrypoints took the arguments at an earlier `suite` or
-    # `test` (the program has it, so they are its), and not when the
-    # program disabled filtering (they are someone else's).
-    if not entrypointsOwn and not entrypointsArgumentsTaken and
-        not disabledParamFiltering:
-      when nimvm:
-        # A suite run at compile time has no argument vector.
-        discard
-      else:
-        refuseNotAddressed()
-    claimStdoutOnce(not entrypointsOwn)
-    if not entrypointsOwn or entrypointsArgumentsTaken:
-      return
-    entrypointsArgumentsTaken = true
-    protocolInitialized = true
-    protocolMode = pmDefault
-    testsFilters.clear()
-    protocolResultFile = ""
-    if not disabledParamFiltering:
-      for filter in frameworkFilters:
-        testsFilters.incl filter
-
-proc registerTestOnlyTest(suites: openArray[string]; testName,
-                          qualifier: string): int =
-  ## In a test-only build under `test/1`, adds a test to the listing and
-  ## returns its index; -1 otherwise, and for a test declared inside another
-  ## test's body, which is part of that test.
-  when unittestTestOnlyBuild:
-    if runningTestStatus != nil:
-      return -1
-    unittestEntryRegister(qualifier, suites, testName)
-  else:
-    -1
-
-proc shouldRunTest(suiteName, testName: string; index: int): bool =
-  ## `shouldRunProtocolTest`, or under `test/1` the protocol's selection.
-  when unittestTestOnlyBuild:
-    let mode = unittestEntryBegin(testFailureMessage)
-    if mode != uemClassic:
-      return unittestEntrySelects(index)
-  shouldRunProtocolTest(suiteName, testName)
-
-proc beginTestOnlyTest(index: int) =
-  when unittestTestOnlyBuild:
-    unittestEntryStarted(index)
-
-proc endTestOnlyTest(index: int; status: TestStatus;
-                     enclosing: ptr TestStatus) =
-  ## Records a test's result for `test/1`. A test declared inside another
-  ## test's body fails the enclosing test when it fails.
-  when unittestTestOnlyBuild:
-    if unittestEntryBegin(testFailureMessage) != uemRun:
-      return
-    if index < 0:
-      if status == TestStatus.FAILED and enclosing != nil:
-        enclosing[] = TestStatus.FAILED
-      return
-    case status
-    of TestStatus.OK:
-      unittestEntryEnded(index, "pass", "")
-    of TestStatus.SKIPPED:
-      unittestEntryEnded(index, "skip", protocolSkipReason)
-    of TestStatus.FAILED:
-      unittestEntryEnded(index, "fail", testFailureMessage())
+  ## Under nim-entrypoints (`entrypointsOwn`) this module reads no argument:
+  ## the first expansion drops what a classic parse may already have taken
+  ## (only a failing `check` at module level, ahead of the first `suite` or
+  ## `test`, can have caused one) and takes `frameworkFilters`, the filters
+  ## nim-entrypoints hands a test framework, as its test filters.
+  #
+  # A command line for a protocol or an entry selector reaches a program
+  # without nim-entrypoints: refuse it before any test runs. Not once
+  # nim-entrypoints took the arguments at an earlier `suite` or `test` (the
+  # program has it, so they are its), and not when the program disabled
+  # filtering (they are someone else's).
+  if not entrypointsOwn and not entrypointsArgumentsTaken and
+      not disabledParamFiltering:
+    when nimvm:
+      # A suite run at compile time has no argument vector.
+      discard
+    else:
+      refuseNotAddressed()
+  claimStdoutOnce(not entrypointsOwn)
+  if not entrypointsOwn or entrypointsArgumentsTaken:
+    return
+  entrypointsArgumentsTaken = true
+  protocolInitialized = true
+  protocolMode = pmDefault
+  testsFilters.clear()
+  protocolResultFile = ""
+  if not disabledParamFiltering:
+    for filter in frameworkFilters:
+      testsFilters.incl filter
 
 proc ensureInitialized() {.gcsafe.} =
   parseProtocolArgs()
@@ -1705,8 +1469,7 @@ template suite*(name, body) {.dirty.} =
   ##       [OK] 2 + 2 = 4
   ##       [OK] (2 + -2) != 4
   bind formatters, ensureInitialized, ensureProtocolExitProc, suiteEnded,
-    enterArguments, entrypointsOwnArguments, declareTestsEntry,
-    unittestTestOnlyBuild
+    enterArguments, entrypointsOwnArguments
 
   block:
     template setup(setupBody: untyped) {.dirty, used.} =
@@ -1718,17 +1481,6 @@ template suite*(name, body) {.dirty.} =
       template testTeardownIMPL: untyped {.dirty.} = teardownBody
 
     let testSuiteName {.used.} = name
-    when unittestTestOnlyBuild:
-      # The names of the suites this one is in, and its own, outermost
-      # first: one part each of a test's `test/1` qualified name. The outer
-      # suite's list is read before this one's shadows it.
-      let testSuiteOuterPartsIMPL {.used.} =
-        when declared(testSuitePartsIMPL): testSuitePartsIMPL
-        else: newSeq[string]()
-      let testSuitePartsIMPL {.used.} = testSuiteOuterPartsIMPL & testSuiteName
-
-    # In a test-only build, the program's tests entry is declared here.
-    declareTestsEntry(name)
 
     # Who owns the program's arguments is decided here, where the user's
     # module is in scope: this template is dirty, so `declared` sees its
@@ -1859,7 +1611,7 @@ template fail* =
 
 template testImpl(name: untyped; xfail: string; tags: openArray[string];
                   group: string; threadsRequired: int; deterministic: bool;
-                  qualifier: string; body: untyped) {.dirty.} =
+                  body: untyped) {.dirty.} =
   ## The body of `test`, with the declared metadata already separated out by
   ## that macro. Kept a `{.dirty.}` template rather than folded into the macro
   ## so the expansion stays readable and, more importantly, so
@@ -1869,17 +1621,12 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
   ## reported before this macro existed.
   bind shouldRun, checkpoints, formatters, ensureInitialized, testEnded,
     exceptionTypeName, setProgramResult, protocolBodyHash, registerProtocolTest,
-    resetProtocolTestState, ensureProtocolExitProc, shouldRunTest,
+    resetProtocolTestState, ensureProtocolExitProc, shouldRunProtocolTest,
     protocolMode, pmRun, protocolDefaultGroup, runningTestStatus,
-    enterArguments, entrypointsOwnArguments, declareTestsEntry,
-    registerTestOnlyTest, beginTestOnlyTest, endTestOnlyTest, protocolNoTags,
-    TestStatus, TestResult, checkpoint, fail, protocolProjectDir,
+    enterArguments, entrypointsOwnArguments, TestStatus, TestResult, checkpoint, fail, protocolProjectDir,
     protocolRelativeFile, testStarted, protocolSkipReason
 
   block:
-    # In a test-only build, the program's tests entry is declared here.
-    declareTestsEntry(name)
-
     # `getAst` leaves `entryArgs` and its peers unbound, so like `suite`'s
     # check this one resolves in the module that wrote the `test`.
     let testEntrypointsIMPL {.used.} = entrypointsOwnArguments(
@@ -1931,11 +1678,8 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
       tags,
       deterministic
     )
-    let testProtocolIndexIMPL {.used.} = registerTestOnlyTest(
-      (when declared(testSuitePartsIMPL): testSuitePartsIMPL
-       else: protocolNoTags), name, qualifier)
 
-    if shouldRunTest(currentSuiteNameIMPL, name, testProtocolIndexIMPL):
+    if shouldRunProtocolTest(currentSuiteNameIMPL, name):
       # A test inside another test's body starts with no skip reason of its
       # own, and the enclosing test's is put back when it ends, so the
       # enclosing test reports its own (`skipReason`). Declared and assigned
@@ -1960,7 +1704,6 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
       for formatter in formatters:
         formatter.testStarted(name)
 
-      beginTestOnlyTest(testProtocolIndexIMPL)
       try:
         testBodyIMPL(addr testStatusIMPL)
 
@@ -1991,8 +1734,6 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
           status: testStatusIMPL
         )
         testEnded(testResult)
-        endTestOnlyTest(testProtocolIndexIMPL, testStatusIMPL,
-          enclosingTestStatusIMPL)
         if enclosingTestStatusIMPL != nil:
           protocolSkipReason = enclosingSkipReasonIMPL
         checkpoints = @[]
@@ -2108,14 +1849,8 @@ macro test*(args: varargs[untyped]): untyped =
       error("unknown 'test' option: " & repr(option[0]) & "; expected one of " &
         "xfail, tags, group, threadsRequired, deterministic", option[0])
 
-  # The `<package>::<module>` part of the test's `test/1` qualified name,
-  # taken from the file that declares it; only a test-only build names
-  # tests so, and only it reads the package's files to know it.
-  let qualifier =
-    when unittestTestOnlyBuild: newLit(unittestQualifier(body.lineInfoObj.filename))
-    else: newLit("")
   result = getAst(testImpl(name, xfail, tags, group, threadsRequired,
-                           deterministic, qualifier, body))
+                           deterministic, body))
 
 template skip*(reason = "") =
   ## Mark the test as skipped. Should be used directly

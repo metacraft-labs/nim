@@ -33,7 +33,6 @@ on:
     branches: ['**']
     paths:
       - 'lib/**.nim'
-      - 'dist/nim-exec-protocols/**'
       - 'tests/stdlib/**'
       - 'compiler/**.nim'
       - 'testament/**.nim'
@@ -44,7 +43,6 @@ on:
   pull_request:
     paths:
       - 'lib/**.nim'
-      - 'dist/nim-exec-protocols/**'
       - 'tests/stdlib/**'
       - 'compiler/**.nim'
       - 'testament/**.nim'
@@ -105,32 +103,6 @@ jobs:
           git clone --no-checkout https://github.com/arnetheduck/nim-results.git "$dest"
           git -C "$dest" fetch --depth 1 origin "$NIM_RESULTS_REV"
           git -C "$dest" checkout --detach FETCH_HEAD
-
-      # tests/stdlib/tunittest_exec_protocol.nim checks std/unittest against
-      # the real nim-entrypoints and nim-exec-protocols when their checkouts
-      # sit next to this one, and prints SKIPPED otherwise. nim-exec-protocols
-      # is pinned at the revision dist/nim-exec-protocols/VENDORED.md names;
-      # move both pins with that revision. nim-entrypoints is pinned at a
-      # revision that declares each of its entry points in the shared
-      # registry, so a test-only std/unittest program that also uses it
-      # stops the compile.
-      - name: 'Clone nim-exec-protocols and nim-entrypoints siblings'
-        shell: bash
-        env:
-          NIM_EXEC_PROTOCOLS_REV: 48f0ebdb90c9a723fc33df15d1198bfad37045f1
-          NIM_ENTRYPOINTS_REV: 51e8bd1d51c31eb03b180ff12869d4976b57a034
-        run: |
-          set -euo pipefail
-          parent="$(cd "$GITHUB_WORKSPACE/.." && pwd)"
-          clone() {
-            local dest="$parent/$1"
-            rm -rf "$dest"
-            git clone --no-checkout "https://github.com/metacraft-labs/$1.git" "$dest"
-            git -C "$dest" fetch --depth 1 origin "$2"
-            git -C "$dest" checkout --detach FETCH_HEAD
-          }
-          clone nim-exec-protocols "$NIM_EXEC_PROTOCOLS_REV"
-          clone nim-entrypoints "$NIM_ENTRYPOINTS_REV"
 
       # `--skipFrom` names each quarantined test individually and is read from a
       # file that carries the reason next to the name. Narrowing the selection

@@ -24,8 +24,7 @@ discard """
 #
 # Why a stand-in for nim-entrypoints rather than nim-entrypoints itself: the
 # standard library's test suite cannot depend on a package outside this
-# repository (`tunittest_exec_protocol` runs the real one when its checkout
-# sits next to this repository). What `std/unittest` looks for is two
+# repository. What `std/unittest` looks for is two
 # names visible where a `suite` or `test` is written: `entryArgs` and
 # `parseSelector`, or the tests entry's `frameworkArgs` and `testsSelected`
 # (a module that writes a `tests:` block may import that entry alone). Each
@@ -296,10 +295,12 @@ proc checkOwnCommandLines(binary, label: string) =
   doAssert listed.outp == "module code\ns::a\ns::b\n", label & ": " & describe(listed)
 
 proc checkClassicRefuses() =
-  # The classic builds: no define, an entry list that is not `tests` alone,
-  # and `-d:testutils_test_build`, which keeps `-d:entrypoint=tests` classic.
+  # Every build without the adapter is classic: no define, an entry list
+  # that is not `tests` alone, `-d:entrypoint=tests` alone, and with
+  # `-d:testutils_test_build`.
   for (name, define) in [("plain", newSeq[string]()),
       ("plain_main_tests", @["-d:entrypoint=main,tests"]),
+      ("plain_tests_define", @["-d:entrypoint=tests"]),
       ("plain_testutils", @["-d:entrypoint=tests", "-d:testutils_test_build"])]:
     let binary = compileProgram(plainSource, name, define)
     checkRefused(binary, name, "module code\n")
