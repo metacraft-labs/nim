@@ -164,10 +164,35 @@
 ## is not the one above: none of the flags above is read, positional
 ## arguments are not test filters, `NIMTEST_RESULT_FILE` is not read, and
 ## standard output is not claimed. In a test-only build (below) the tests
-## entry reads it. In every other build no test runs and no answer file is
-## written, which a runner reads as no answer, never as a pass; a program
-## built with nim-entrypoints hands its tests the filters nim-entrypoints
-## gives them (see "Programs built with nim-entrypoints").
+## entry reads it. A program built with nim-entrypoints hands its tests the
+## filters nim-entrypoints gives them (see "Programs built with
+## nim-entrypoints").
+##
+## Any other program is not addressed by such a command line: it is meant
+## for a test-only build of the program's tests. When its first `suite` or
+## `test` runs, before any test runs, `unittest` then writes on standard
+## error that the binary is not a test-only build, naming the two things
+## that make one, the define `-d:entrypoint=tests` and the adapter import
+## `--import:unittest_entry`, runs no test, writes no answer file, and ends
+## the process at once with exit code 64, without running exit procedures.
+## A runner reads that as no answer, never as a pass. Whether the program
+## has nim-entrypoints is decided where each `suite` or `test` is written
+## (see "Programs built with nim-entrypoints"); once nim-entrypoints has
+## taken the arguments at an earlier one, the later ones do not refuse. A
+## program that never runs a `suite` or `test` reads no argument and does
+## not refuse, and neither does one that called `disableParamFiltering`.
+##
+## Handing the command line to another parser
+## -------------------------------------------
+##
+## A program, or a library added to it, that reads the program's arguments
+## itself calls `disableParamFiltering` before the first `suite` or `test`
+## runs. `unittest` then reads no argument at all: no flag above, no
+## positional filter, no `NIMTEST_RESULT_FILE`, and it claims no standard
+## output. Every test runs, unless that parser skips it. Such a parser can
+## follow the tests through an `OutputFormatter` (`addOutputFormatter`): its
+## `testEnded` receives each test's status, and `skipReason` gives the
+## reason a skipped test passed to `skip`.
 ##
 ## The `test/1` protocol
 ## ---------------------
@@ -298,7 +323,8 @@
 ## -----------------------------------
 ##
 ## In a classic build of a program that uses nim-entrypoints (its `entryArgs`
-## and `parseSelector` are visible where `suite` and `test` expand),
+## and `parseSelector`, or the `frameworkArgs` and `testsSelected` of its
+## tests entry, are visible where `suite` and `test` expand),
 ## nim-entrypoints owns the arguments: `std/unittest` reads no argument and
 ## leaves standard output alone, and its tests take as filters what
 ## nim-entrypoints hands a test framework (`frameworkArgs()`, when the tests
@@ -690,6 +716,28 @@ proc delOutputFormatter*(formatter: OutputFormatter) =
 
 proc resetOutputFormatters* {.since: (1, 1).} =
   formatters = @[]
+
+proc skipReason*(): string {.gcsafe.} =
+  ## The reason the test that is ending passed to `skip`, for an
+  ## `OutputFormatter`'s `testEnded` to report beside a `SKIPPED` status:
+  ## `TestResult` carries the status, and this carries the reason.
+  ##
+  ## Valid inside `testEnded`, for the test it reports. It is "" when that
+  ## test gave no reason (`skip()`), and when it did not call `skip` at all.
+  ## Each test starts with no reason, so a reason never carries over from
+  ## an earlier test. Read it only for a `SKIPPED` result: the value of a
+  ## test that called `skip` and then failed is the reason all the same. A
+  ## `test` written inside another test's body has a reason of its own:
+  ## it starts with none, and when it ends the enclosing test's reason is
+  ## back, so each `testEnded` reads the reason of the test it reports.
+  ##
+  ##   ```nim
+  ##   type SkipLog = ref object of OutputFormatter
+  ##   method testEnded(f: SkipLog, r: TestResult) =
+  ##     if r.status == TestStatus.SKIPPED:
+  ##       echo r.testName, " skipped: ", skipReason()
+  ##   ```
+  protocolSkipReason
 
 proc newConsoleOutputFormatter*(outputLevel: OutputLevel = outputLevelDefault,
                                 colorOutput = true): ConsoleOutputFormatter =
@@ -1129,7 +1177,13 @@ proc protocolClaimsStdout(): bool =
   ## (`firstArgumentIsForAnother`): the answer then goes to a file, or is
   ## nim-entrypoints' to print.
   when declared(paramCount):
-    if firstArgumentIsForAnother():
+    if (disabledParamFiltering and protocolMode == pmDefault) or
+        firstArgumentIsForAnother():
+      # Filtering disabled before any flag was read: the arguments are
+      # someone else's, and no flag below is this module's. A runner flag
+      # read earlier, by a failing `check` ahead of the first `suite` or
+      # `test`, stays in force (`disableParamFiltering`), and so does its
+      # claim.
       return false
     var i = 1
     while i <= paramCount():
@@ -1247,8 +1301,9 @@ proc parseProtocolArgs() {.gcsafe.} =
     if firstArgumentIsForAnother():
       # The command line is a protocol's or an entry selector's: none of the
       # flags below is read, and `NIMTEST_RESULT_FILE` is not either. In a
-      # test-only build the tests entry reads it; in any other build no test
-      # runs, and no answer is written, which a caller reads as no answer.
+      # test-only build the tests entry reads it; in a classic build without
+      # nim-entrypoints the first `suite` or `test` refuses it
+      # (`refuseNotAddressed`); under nim-entrypoints no test runs from here.
       protocolMode = pmNotAddressed
       return
     var positionalFilters: seq[string] = @[]
@@ -1458,12 +1513,55 @@ proc testFailureMessage(): string {.gcsafe.} =
     lines.add protocolException
   lines.join("\n")
 
+const notAddressedExitCode = 64
+  ## `EX_USAGE` (`sysexits.h`): the exit code of a classic program given a
+  ## command line that is not addressed to it (`refuseNotAddressed`).
+
+when declared(paramCount) and declared(stderr) and not defined(js):
+  when defined(windows):
+    proc unittestExitNow(code: cint) {.importc: "_exit",
+      header: "<stdlib.h>", noreturn.}
+  else:
+    proc unittestExitNow(code: cint) {.importc: "_exit",
+      header: "<unistd.h>", noreturn.}
+
+proc refuseNotAddressed() =
+  ## In a classic build without nim-entrypoints, when the first argument is
+  ## `--exec-protocol=<id>` or `--entrypoint[=<name>]` (also
+  ## `--entrypoint <name>`, `firstArgumentIsForAnother`): such a command
+  ## line is addressed to a test-only build, which this program is not. It
+  ## says so on standard error, naming the two things a test-only build
+  ## needs, and ends the process with `notAddressedExitCode`, having run no
+  ## test and written no answer, which a caller reads as no answer, never as
+  ## a pass. Otherwise it does nothing.
+  ##
+  ## The process ends at once, without running exit procedures: one the
+  ## program queued must not report a run that did not happen, or change
+  ## the exit code. See "A command line for a protocol or an entry
+  ## selector" in the module documentation.
+  when declared(unittestExitNow):
+    if not firstArgumentIsForAnother():
+      return
+    try:
+      stderr.writeLine("unittest: " & paramStr(1) & ": this binary is " &
+        "not a test-only build, so it answers no protocol and has no " &
+        "entry selector; it ran no test and wrote no answer. A test-only " &
+        "build of its tests needs both -d:entrypoint=tests and " &
+        "--import:unittest_entry (the std/unittest adapter)")
+      flushFile(stdout)
+      flushFile(stderr)
+    except IOError:
+      discard
+    unittestExitNow(notAddressedExitCode)
+
 template entrypointsOwnArguments(visible: bool): bool =
   ## Whether nim-entrypoints owns the program's arguments, for the `suite`
   ## or `test` expanding here: its `entryArgs` and `parseSelector` are
-  ## `visible` there (a `declared` check the dirty templates make in the
-  ## user's module). Never in a test-only build, whose arguments are the
-  ## tests entry's.
+  ## `visible` there, or its tests entry's `frameworkArgs` and
+  ## `testsSelected` are (a module that writes a `tests:` block may import
+  ## that entry alone, which does not re-export the selector). It is a
+  ## `declared` check the dirty templates make in the user's module. Never
+  ## in a test-only build, whose arguments are the tests entry's.
   visible and not unittestTestOnlyBuild
 
 proc enterArguments(entrypointsOwn: bool; frameworkFilters: openArray[string]) =
@@ -1493,6 +1591,18 @@ proc enterArguments(entrypointsOwn: bool; frameworkFilters: openArray[string]) =
       if mode == uemList:
         formatters = @[OutputFormatter()]
   else:
+    # A command line for a protocol or an entry selector reaches a classic
+    # build without nim-entrypoints: refuse it before any test runs. Not
+    # once nim-entrypoints took the arguments at an earlier `suite` or
+    # `test` (the program has it, so they are its), and not when the
+    # program disabled filtering (they are someone else's).
+    if not entrypointsOwn and not entrypointsArgumentsTaken and
+        not disabledParamFiltering:
+      when nimvm:
+        # A suite run at compile time has no argument vector.
+        discard
+      else:
+        refuseNotAddressed()
     claimStdoutOnce(not entrypointsOwn)
     if not entrypointsOwn or entrypointsArgumentsTaken:
       return
@@ -1625,7 +1735,8 @@ template suite*(name, body) {.dirty.} =
     # imports. Under nim-entrypoints the tests take the filters it hands a
     # test framework, when its tests entry was selected.
     let testSuiteEntrypointsIMPL {.used.} = entrypointsOwnArguments(
-      declared(entryArgs) and declared(parseSelector))
+      (declared(entryArgs) and declared(parseSelector)) or
+      (declared(frameworkArgs) and declared(testsSelected)))
     let testSuiteEntryFiltersIMPL {.used.} =
       when declared(frameworkArgs) and declared(testsSelected):
         (if testSuiteEntrypointsIMPL and testsSelected():
@@ -1763,7 +1874,7 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
     enterArguments, entrypointsOwnArguments, declareTestsEntry,
     registerTestOnlyTest, beginTestOnlyTest, endTestOnlyTest, protocolNoTags,
     TestStatus, TestResult, checkpoint, fail, protocolProjectDir,
-    protocolRelativeFile, testStarted
+    protocolRelativeFile, testStarted, protocolSkipReason
 
   block:
     # In a test-only build, the program's tests entry is declared here.
@@ -1772,7 +1883,8 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
     # `getAst` leaves `entryArgs` and its peers unbound, so like `suite`'s
     # check this one resolves in the module that wrote the `test`.
     let testEntrypointsIMPL {.used.} = entrypointsOwnArguments(
-      declared(entryArgs) and declared(parseSelector))
+      (declared(entryArgs) and declared(parseSelector)) or
+      (declared(frameworkArgs) and declared(testsSelected)))
     let testEntryFiltersIMPL {.used.} =
       when declared(frameworkArgs) and declared(testsSelected):
         (if testEntrypointsIMPL and testsSelected():
@@ -1824,6 +1936,12 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
        else: protocolNoTags), name, qualifier)
 
     if shouldRunTest(currentSuiteNameIMPL, name, testProtocolIndexIMPL):
+      # A test inside another test's body starts with no skip reason of its
+      # own, and the enclosing test's is put back when it ends, so the
+      # enclosing test reports its own (`skipReason`). Declared and assigned
+      # apart for the reason given below.
+      var enclosingSkipReasonIMPL: string
+      enclosingSkipReasonIMPL = protocolSkipReason
       checkpoints = @[]
       resetProtocolTestState()
       var testStatusIMPL {.inject.} = TestStatus.OK
@@ -1875,6 +1993,8 @@ template testImpl(name: untyped; xfail: string; tags: openArray[string];
         testEnded(testResult)
         endTestOnlyTest(testProtocolIndexIMPL, testStatusIMPL,
           enclosingTestStatusIMPL)
+        if enclosingTestStatusIMPL != nil:
+          protocolSkipReason = enclosingSkipReasonIMPL
         checkpoints = @[]
 
 macro test*(args: varargs[untyped]): untyped =
@@ -2206,5 +2326,22 @@ macro expect*(exceptions: varargs[typed], body: untyped): untyped =
                                errorTypes.lineInfo(ipCanonical), body))
 
 proc disableParamFiltering* =
-  ## disables filtering tests with the command line params
+  ## Hands the program's command line to someone else: `unittest` then reads
+  ## no argument at all. Positional arguments are not test filters, the
+  ## runner flags (`--list`, `--list-json`, `--run`, `--catalog`) are not
+  ## read, standard output is not claimed for a document,
+  ## `NIMTEST_RESULT_FILE` is not read, and every test runs. A program or a
+  ## library that parses the arguments itself calls it before the first
+  ## `suite` or `test` runs; a call made after the arguments were read as
+  ## runner flags or filters leaves what was read in place.
   disabledParamFiltering = true
+  # The arguments are read once, by `parseProtocolArgs`; marking them read
+  # here keeps that procedure, which every test body reaches through
+  # `check` -> `fail`, out of this change, so no test's `bodyHash` moves.
+  # A command line for a protocol or an entry selector that was already
+  # met (`pmNotAddressed`, by a failing `check` ahead of the first `suite`
+  # or `test`) read nothing either, but it runs no test: it is handed over
+  # too.
+  if not protocolInitialized or protocolMode == pmNotAddressed:
+    protocolInitialized = true
+    protocolMode = pmDefault

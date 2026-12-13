@@ -534,7 +534,10 @@ proc checkClassicFlagsNotRead(binary: string) =
   ## After `--exec-protocol=<id>` or `--entrypoint[=<name>]` as the first
   ## argument a classic build reads none of its classic flags and no test
   ## filter, reads no `NIMTEST_RESULT_FILE`, runs no test, and writes no
-  ## answer: the command line is not addressed to it.
+  ## answer: the command line is not addressed to it. Without
+  ## nim-entrypoints it refuses it at its first `test`, with exit code 64
+  ## and a message naming what a test-only build needs
+  ## (`tunittest_not_addressed` covers the refusal itself).
   let resultFile = buildDir / "not-addressed-result.json"
   let catalogFile = buildDir / "not-addressed-catalog.json"
   for first in [@["--exec-protocol=test/1"], @["--entrypoint=tests"],
@@ -544,13 +547,14 @@ proc checkClassicFlagsNotRead(binary: string) =
                  @["--run=math::add"], @["math::add"], @[]]:
       let args = first & rest
       let r = run(binary, args, [("NIMTEST_RESULT_FILE", resultFile)])
-      doAssert r.exitCode == 0, $args & ": " & describe(r)
+      doAssert r.exitCode == 64, $args & ": " & describe(r)
       doAssert markersRun(r).len == 0, $args & ": " & describe(r)
       for document in ["::outside", "{\"tests\":", "{\"version\":"]:
         expectNotContains r.outp, document
         expectNotContains r.errp, document
-      # Nothing claimed standard output: the suite body's output is there.
-      expectContains r.outp, "suite body noise"
+      expectContains r.errp, "not a test-only build"
+      # The refusal comes at the first `test`, ahead of the suite body.
+      expectNotContains r.outp, "suite body noise"
       doAssert not fileExists(resultFile), $args & " wrote " & resultFile
       doAssert not fileExists(catalogFile), $args & " wrote " & catalogFile
 
