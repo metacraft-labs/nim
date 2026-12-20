@@ -157,7 +157,10 @@ Advanced options:
                             starts with OLD, hash it with NEW in its place
                             (like a C compiler's -ffile-prefix-map); type
                             hashes then do not depend on where the project
-                            lives. Apply it uniformly: two files whose mapped
+                            lives. OLD is a directory read like a --path
+                            entry (it may be relative), so
+                            `--typeHashPathMap:.=/proj/` maps any checkout.
+                            Apply it uniformly: two files whose mapped
                             paths agree get colliding type hashes
   --dynlibOverride:SYMBOL   marks SYMBOL so that dynlib:SYMBOL
                             has no effect and can be statically linked instead;

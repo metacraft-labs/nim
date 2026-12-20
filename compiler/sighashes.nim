@@ -69,7 +69,10 @@ proc typeHashPath(conf: ConfigRef; idx: FileIndex): string =
   ## ``--typeHashPathMap:OLD=NEW`` (``conf.typeHashPathMaps``) rewrites a
   ## leading OLD to NEW first, the way a C compiler's ``-ffile-prefix-map``
   ## does, so a build can hash its checkout under a fixed name and give the
-  ## same binary wherever the checkout lives. Like ``-ffile-prefix-map``
+  ## same binary wherever the checkout lives. OLD is a directory (resolved
+  ## like a ``--path`` entry, so it may be relative) and matches only at a
+  ## directory boundary: ``/w/app`` maps ``/w/app/m.nim``, not
+  ## ``/w/apple/m.nim``. Like ``-ffile-prefix-map``
   ## it must be applied uniformly: files whose mapped paths agree collide,
   ## so a map must not send two different trees to one prefix. The first
   ## matching map applies. Cached per file.
@@ -79,7 +82,8 @@ proc typeHashPath(conf: ConfigRef; idx: FileIndex): string =
     let full = conf.toFullPath(idx)
     var mapped = ""
     for m in conf.typeHashPathMaps:
-      if m.old.len > 0 and full.startsWith(m.old):
+      if m.old.len > 0 and full.startsWith(m.old) and
+          (full.len == m.old.len or full[m.old.len] in {'/', '\\'}):
         mapped = "//mapped/" & m.new & full[m.old.len .. ^1]
         break
     conf.m.fileInfos[idx.int].typeHashPath =

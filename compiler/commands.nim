@@ -680,8 +680,20 @@ proc processSwitch*(switch, arg: string, pass: TCmdLinePass, info: TLineInfo;
     let eq = arg.find('=')
     if eq <= 0:
       localError(conf, info, "--typeHashPathMap expects OLD=NEW, got: " & arg)
-    else:
-      conf.typeHashPathMaps.add((old: arg[0 ..< eq], new: arg[eq + 1 .. ^1]))
+    elif pass in {passCmd2, passPP}:
+      # OLD is read like a `--path` entry: relative to the project directory
+      # on the command line, to the configuration file in one, and with
+      # `$projectdir`, `$config`, `$nim` and `~` expanded. One spelling such
+      # as `--typeHashPathMap:.=/proj/` then maps every checkout of a
+      # project, so the command line, like the binary, no longer names the
+      # checkout. Recorded once, in the pass that knows the project
+      # directory (the first command-line pass does not).
+      let old = arg[0 ..< eq]
+      let oldDir = if pass == passPP: processCfgPath(conf, old, info)
+                   else: processPath(conf, old, info)
+      conf.typeHashPathMaps.add((
+        old: removeTrailingDirSep(pathnorm.normalizePath(oldDir.string)),
+        new: arg[eq + 1 .. ^1]))
   of "excludepath":
     expectArg(conf, switch, arg, pass, info)
     let path = processPath(conf, arg, info)

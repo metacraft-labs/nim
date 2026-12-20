@@ -24,6 +24,17 @@ discard """
 ## 3. One fixture at two paths gives identical display tables under the
 ##    map of each path to one name, and different ones without it -- the
 ##    latter shows the check looks at what the map changes.
+## 4. OLD is read like a `--path` entry, so the one spelling `.` (the
+##    project directory) maps both copies: the command line is the same for
+##    every checkout, and so is the binary. It hashes exactly as the
+##    absolute spelling of the same directory does.
+## 5. OLD matches whole directories: `<dir>/fixture` does not map
+##    `<dir>/fixturepkg/main.nim`.
+## 6. End to end: a program that raises and catches its own exception type
+##    (an `except` is an `of` check against the type's token) and makes an
+##    `of` test, built with `-d:release --typeHashPathMap:.=/proj/` in two
+##    directories of different names and depths, gives two byte-identical
+##    executables. Without the map they differ.
 ##
 ## No mocks: real compiler invocations on real files.
 
@@ -102,4 +113,61 @@ block checkoutPathIndependenceUnderTheMap:
            displayTables(b, "--typeHashPathMap:" & b & "=/fixture")
   doAssert displayTables(a, "") != displayTables(b, ""),
     "without the map the hashes must still follow the path"
+  removeDir(root)
+
+block relativeMapIsOneSpellingForEveryCheckout:
+  let root = createTempDir("ttypehash_rel_", "")
+  let a = root / "one" / "fixturepkg"
+  let b = root / "two" / "deeper" / "fixturepkg"
+  for d in [a, b]:
+    createDir(d)
+    writeFile(d / "fixturepkg.nimble", dupNimble)
+    writeFile(d / "main.nim", main)
+  let relA = displayTables(a, "--typeHashPathMap:.=/fixture")
+  doAssert relA == displayTables(b, "--typeHashPathMap:.=/fixture")
+  doAssert relA == displayTables(a, "--typeHashPathMap:" & a & "=/fixture")
+  doAssert relA != displayTables(a, "")
+  removeDir(root)
+
+block mapMatchesWholeDirectories:
+  let root = createTempDir("ttypehash_boundary_", "")
+  let a = root / "fixturepkg"
+  createDir(a)
+  writeFile(a / "fixturepkg.nimble", dupNimble)
+  writeFile(a / "main.nim", main)
+  doAssert displayTables(a, "--typeHashPathMap:" & (root / "fixture") &
+                            "=/fixture") == displayTables(a, ""),
+    "a map of <root>/fixture must leave <root>/fixturepkg alone"
+  removeDir(root)
+
+block executablesIdenticalAcrossCheckouts:
+  const
+    errs = "type\n  AppError* = object of CatchableError\n" &
+      "  Shape* = ref object of RootObj\n  Circle* = ref object of Shape\n" &
+      "proc isCircle*(s: Shape): bool = s of Circle\n"
+    app = "import errs\ndoAssert isCircle(Circle())\n" &
+      "proc work(n: int): int =\n" &
+      "  if n > 2: raise newException(AppError, \"too big\")\n  n * 2\n" &
+      "var total = 0\nfor i in 0 .. 4:\n" &
+      "  try: total += work(i)\n  except AppError: inc total, 100\n" &
+      "echo total\n"
+  let root = createTempDir("ttypehash_exe_", "")
+  let a = root / "first-worktree" / "app"
+  let b = root / "x" / "a-much-longer-second-worktree" / "app"
+  proc build(dir, extra: string): string =
+    createDir(dir)
+    writeFile(dir / "errs.nim", errs)
+    writeFile(dir / "app.nim", app)
+    let exe = dir / ("app" & $extra.len)
+    let (output, code) = nimc("c -d:release " & extra & " --nimcache:" &
+      quoteShell(dir / ("nc" & $extra.len)) & " -o:" & quoteShell(exe) & " " &
+      quoteShell(dir / "app.nim"))
+    doAssert code == 0, output
+    doAssert execCmdEx(quoteShell(exe)).output.strip() == "206"
+    readFile(exe)
+  const mapped = "--typeHashPathMap:.=/proj/"
+  doAssert build(a, mapped) == build(b, mapped),
+    "the same sources and flags must give the same executable in any checkout"
+  doAssert build(a, "") != build(b, ""),
+    "without the map the executables must still differ (the check discriminates)"
   removeDir(root)
