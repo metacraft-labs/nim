@@ -74,6 +74,10 @@ jobs:
     name: 'stdlib category (${{ matrix.target }})'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      # The dev shell's C library has no time zones of its own and finds named
+      # ones, which ttimes.nim uses, only through TZDIR.
+      TZDIR: /usr/share/zoneinfo
 
     steps:
       - name: 'Checkout'
