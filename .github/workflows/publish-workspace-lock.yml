@@ -110,18 +110,13 @@ jobs:
        github.event.before != '0000000000000000000000000000000000000000')
     runs-on: ubuntu-latest
     steps:
-      - name: Generate CI token
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Publish the workspace lock
         uses: metacraft-labs/metacraft-github-actions/publish-workspace-lock@dev
         with:
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          # The sibling revisions live in the committed repro.lock
+          # (`lock-store: committed`, the action's default), so the action
+          # publishes nothing and needs no more than read access.
+          gh-token: ${{ github.token }}
           repo: metacraft-labs/nim
           # On push the sibling set is carried from the branch's PREVIOUS tip
           # (`github.event.before`, already locked by the prior run) onto the
