@@ -37,13 +37,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Every repository these jobs read is public.
+permissions:
+  contents: read
+
 jobs:
   build:
     # Toolchain comes from the repo flake dev shell materialised by
     # setup-dev-env (env-flavor: nix), not GitHub-hosted apt/brew: the
     # flake provides gcc/make + the CTFS link-time deps (libzstd et al.)
-    # required by `./koch boot`. Runs on the Nix runner classes only
-    # (eph-linux-x64 = linux/x64, eph-macos-arm64 = macOS/arm64).
+    # required by `./koch boot`. Runs on GitHub's hosted runners,
+    # where setup-dev-env installs Nix.
     #
     # HOLD (Windows docs coverage pending): the upstream `windows` docs
     # job is intentionally not carried here yet. Docs output is
@@ -53,14 +57,15 @@ jobs:
     # flake is unix-only and the repo has no env.ps1) — a Windows job
     # would fail at boot. Restore a `windows-latest` docs job once the
     # Windows CTFS dev-env (sibling checkout + libzstd) is wired up.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: linux
-            runner: eph-linux-x64
+            runner: ubuntu-24.04
           - target: osx
-            runner: eph-macos-arm64
+            runner: macos-26
 
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -72,17 +77,6 @@ jobs:
         with:
           fetch-depth: 2
 
-      # Mint a GitHub App installation token so the cross-repo sibling
-      # clones (private metacraft-labs repos + the workspace-lock
-      # manifest) can authenticate.
-      - name: 'Mint installation token for cross-repo sibling clones'
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       # Clones the siblings listed in .github/sibling-repos
       # (codetracer-trace-format-nim, nim-stew) at the workspace-lock
       # pinned revisions and installs Nix + the `dev-exec` wrapper
@@ -92,7 +86,6 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
 
       # nim-results lives under github.com/arnetheduck, which
       # clone-siblings (metacraft-labs org) cannot resolve, so clone it

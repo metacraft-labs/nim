@@ -14,15 +14,22 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Every repository these jobs read is public.
+permissions:
+  contents: read
+
 jobs:
   build:
     # Toolchain + testament system libraries (curl, boehmgc, openssl,
     # pcre, blas/lapack, SDL, sfml, valgrind, node, ...) come from the
     # repo flake dev shell materialised by setup-dev-env (env-flavor:
-    # nix), replacing the apt-get/brew dependency installs. Runs on the
-    # Nix runner classes: eph-linux-x64 (linux/x64) and eph-macos-arm64 (macOS/arm64).
+    # nix), replacing the apt-get/brew dependency installs. Runs on
+    # GitHub's hosted runners, where setup-dev-env installs Nix.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
+      # The list below alternates Linux and macOS, so about half of these are Macs.
+      max-parallel: 4
       matrix:
         batch: ["allowed_failures", "0_3", "1_3", "2_3"] # list of `index_num`
         target: [linux, osx]
@@ -33,10 +40,10 @@ jobs:
         # overwriting `linux` and dropping the Linux jobs entirely.
         include:
           - target: linux
-            runner: eph-linux-x64
+            runner: ubuntu-24.04
             cpu: amd64
           - target: osx
-            runner: eph-macos-arm64
+            runner: macos-26
             cpu: arm64
     name: '${{ matrix.target }} (batch: ${{ matrix.batch }})'
     runs-on: ${{ matrix.runner }}
@@ -50,14 +57,6 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: 'Mint installation token for cross-repo sibling clones'
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       # Clones .github/sibling-repos (codetracer-trace-format-nim,
       # nim-stew) at workspace-lock-pinned revisions and installs Nix +
       # the `dev-exec` wrapper (`nix develop --command`).
@@ -65,7 +64,6 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
 
       # nim-results is on github.com/arnetheduck (not metacraft-labs);
       # clone it explicitly adjacent to the checkout so the flake
@@ -96,7 +94,9 @@ jobs:
 
   vccexe-paths:
     name: 'MSVC wrapper source paths (Windows x64)'
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Windows, X64, dev-env-ready]
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: nim
@@ -107,13 +107,6 @@ jobs:
         with:
           path: nim
           persist-credentials: false
-      - name: 'Mint installation token'
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
       - name: 'Setup declared regression tools'
         # No repro-version: the action installs the organisation's
         # reprobuild pin (pins/reprobuild.json).
@@ -122,7 +115,6 @@ jobs:
           env-flavor: reprobuild
           consumer-directory: nim
           workspace-directory: .
-          gh-token: ${{ steps.ci_token.outputs.token }}
       - name: 'Build the owning wrapper and run native controls'
         shell: pwsh
         run: |

@@ -54,17 +54,22 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Every repository these jobs read is public.
+permissions:
+  contents: read
+
 jobs:
   stdlib:
     # Same toolchain provisioning as the docs and packages jobs: the repo flake
     # dev shell via setup-dev-env, not apt/brew, because `./koch boot` links the
     # CTFS trace-format writer and libzstd.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: linux
-            runner: eph-linux-x64
+            runner: ubuntu-24.04
 
     name: 'stdlib category (${{ matrix.target }})'
     runs-on: ${{ matrix.runner }}
@@ -76,19 +81,10 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: 'Mint installation token for cross-repo sibling clones'
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: 'Setup dev env (nix flavor)'
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
 
       # nim-results lives under github.com/arnetheduck, which clone-siblings
       # (metacraft-labs org) cannot resolve. Mirrors the docs workflow.
